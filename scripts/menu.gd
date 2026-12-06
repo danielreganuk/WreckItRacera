@@ -65,8 +65,8 @@ func build_ui() -> void:
 	var margin := MarginContainer.new()
 	margin.anchor_bottom = 1.0
 	margin.add_theme_constant_override("margin_left", 72)
-	margin.add_theme_constant_override("margin_top", 26)
-	margin.add_theme_constant_override("margin_bottom", 22)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
 	ui.add_child(margin)
 	content = margin
 
@@ -82,13 +82,13 @@ func build_ui() -> void:
 	tag.add_theme_font_override("font", tag_font)
 	column.add_child(tag)
 	var title := VBoxContainer.new()
-	title.add_theme_constant_override("separation", -30)
+	title.add_theme_constant_override("separation", -24)
 	title.add_child(title_line("WRECK IT", Color.WHITE))
 	title.add_child(title_line("RACERS", UIStyle.YELLOW))
 	column.add_child(title)
-	column.add_child(spacer(8))
+	column.add_child(spacer(6))
 	column.add_child(UIStyle.stripes(388, 6, 4))
-	column.add_child(spacer(16))
+	column.add_child(spacer(10))
 
 	# Track
 	column.add_child(section_label("TRACK"))
@@ -136,15 +136,21 @@ func build_ui() -> void:
 
 	# Car: the menu's own car (the one the camera follows) changes to match
 	column.add_child(section_label("CAR"))
-	var car_row := segment_row()
-	column.add_child(car_row)
+	var car_grid := GridContainer.new()
+	car_grid.columns = 4
+	car_grid.add_theme_constant_override("h_separation", 8)
+	car_grid.add_theme_constant_override("v_separation", 6)
+	car_grid.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	column.add_child(car_grid)
 	var car_group := ButtonGroup.new()
 	for i in RaceSettings.CARS.size():
 		var button := segment_button(RaceSettings.CARS[i]["name"], 124, car_group)
+		button.custom_minimum_size = Vector2(124, 36)
+		button.add_theme_font_size_override("font_size", 16)
 		button.button_pressed = i == RaceSettings.car
 		button.pressed.connect(set_car.bind(i))
-		car_row.add_child(button)
-	column.add_child(spacer(14))
+		car_grid.add_child(button)
+	column.add_child(spacer(10))
 
 	# Actions: race, with quit alongside
 	var actions := HBoxContainer.new()
@@ -152,20 +158,20 @@ func build_ui() -> void:
 	column.add_child(actions)
 	start_button = Button.new()
 	start_button.text = "START RACE"
-	start_button.custom_minimum_size = Vector2(280, 64)
-	UIStyle.style_button(start_button, true, 28)
+	start_button.custom_minimum_size = Vector2(280, 56)
+	UIStyle.style_button(start_button, true, 26)
 	start_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.track_scene()))
 	actions.add_child(start_button)
 	var builder_button := Button.new()
 	builder_button.text = "TRACK BUILDER"
-	builder_button.custom_minimum_size = Vector2(190, 64)
-	UIStyle.style_button(builder_button, false, 20)
+	builder_button.custom_minimum_size = Vector2(190, 56)
+	UIStyle.style_button(builder_button, false, 19)
 	builder_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.BUILDER_SCENE))
 	actions.add_child(builder_button)
 	var quit_button := Button.new()
 	quit_button.text = "QUIT"
-	quit_button.custom_minimum_size = Vector2(100, 64)
-	UIStyle.style_button(quit_button, false, 20)
+	quit_button.custom_minimum_size = Vector2(100, 56)
+	UIStyle.style_button(quit_button, false, 19)
 	quit_button.pressed.connect(func(): get_tree().quit())
 	actions.add_child(quit_button)
 
@@ -302,7 +308,7 @@ func update_best_badge() -> void:
 	best_time.text = RaceSettings.format_time(best_lap)
 
 func title_line(text: String, colour: Color) -> Label:
-	var line := UIStyle.label(text, 84, true, colour)
+	var line := UIStyle.label(text, 74, true, colour)
 	line.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
 	line.add_theme_constant_override("shadow_offset_x", 5)
 	line.add_theme_constant_override("shadow_offset_y", 5)
@@ -314,7 +320,7 @@ func section_label(text: String) -> Label:
 	tag_font.spacing_glyph = 3
 	var l := UIStyle.label(text, 14, false, UIStyle.MUTED)
 	l.add_theme_font_override("font", tag_font)
-	l.custom_minimum_size.y = 22
+	l.custom_minimum_size.y = 20
 	return l
 
 func segment_row() -> HBoxContainer:
@@ -325,7 +331,7 @@ func segment_row() -> HBoxContainer:
 func segment_button(text: String, width: float, group: ButtonGroup) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(width, 42)
+	button.custom_minimum_size = Vector2(width, 38)
 	button.button_group = group
 	UIStyle.style_segment(button)
 	return button

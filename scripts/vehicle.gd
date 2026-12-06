@@ -267,12 +267,21 @@ func apply_livery() -> void:
 			label.text = car_number
 
 # Car choice: swap the model for another car's. 0 is the rally car the scene was built with,
-# 1 the classic coupé (coupe-model.gd), which brings its own red paint, and 2 the Mercedes-AMG GT
-# Black Series (vehicle-amg-gt.glb), which brings its own metallic silver paint.
+# 1 is the classic coupé (coupe-model.gd), and 2..7 are glTF car models with their own hero paint.
 
 const RALLY_NUMBER_POSITION := Vector3(0.753, 0.502, 0.08)
 const AMG_GT_PAINT := Color(0.58, 0.62, 0.68)
 const AMG_GT_NUMBER_POSITION := Vector3(0.812, 0.495, -0.02)
+const GT3_PAINT := Color(0.24, 0.76, 0.14)
+const GT3_NUMBER_POSITION := Vector3(0.810, 0.495, 0.14)
+const HURACAN_PAINT := Color(0.96, 0.74, 0.04)
+const HURACAN_NUMBER_POSITION := Vector3(0.827, 0.465, 0.16)
+const GTR_PAINT := Color(0.06, 0.42, 0.88)
+const GTR_NUMBER_POSITION := Vector3(0.799, 0.515, 0.04)
+const MUSTANG_PAINT := Color(0.92, 0.34, 0.04)
+const MUSTANG_NUMBER_POSITION := Vector3(0.809, 0.525, 0.02)
+const FORMULA_PAINT := Color(0.06, 0.68, 0.66)
+const FORMULA_NUMBER_POSITION := Vector3(0.624, 0.375, -0.04)
 var car_index: int = 0
 var scene_paint_color: Color
 
@@ -296,6 +305,26 @@ func use_car(index: int) -> void:
 			model = preload("res://models/vehicle-amg-gt.glb").instantiate()
 			paint_color = AMG_GT_PAINT
 			number_position = AMG_GT_NUMBER_POSITION
+		3:
+			model = preload("res://models/vehicle-911-gt3.glb").instantiate()
+			paint_color = GT3_PAINT
+			number_position = GT3_NUMBER_POSITION
+		4:
+			model = preload("res://models/vehicle-huracan.glb").instantiate()
+			paint_color = HURACAN_PAINT
+			number_position = HURACAN_NUMBER_POSITION
+		5:
+			model = preload("res://models/vehicle-gtr-r34.glb").instantiate()
+			paint_color = GTR_PAINT
+			number_position = GTR_NUMBER_POSITION
+		6:
+			model = preload("res://models/vehicle-mustang.glb").instantiate()
+			paint_color = MUSTANG_PAINT
+			number_position = MUSTANG_NUMBER_POSITION
+		7:
+			model = preload("res://models/vehicle-formula.glb").instantiate()
+			paint_color = FORMULA_PAINT
+			number_position = FORMULA_NUMBER_POSITION
 		_:
 			model = preload("res://models/vehicle-rally.glb").instantiate()
 			paint_color = scene_paint_color

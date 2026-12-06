@@ -48,6 +48,11 @@ const CARS: Array[Dictionary] = [
 	{"name": "RALLY"},
 	{"name": "CLASSIC"},   # the boxy eighties coupé (coupe-model.gd)
 	{"name": "AMG GT"},    # Mercedes-AMG GT Black Series (vehicle-amg-gt.glb)
+	{"name": "911 GT3"},   # Porsche 911 GT3 RS (vehicle-911-gt3.glb)
+	{"name": "HURACAN"},   # Lamborghini Huracán STO (vehicle-huracan.glb)
+	{"name": "GTR R34"},   # Nissan Skyline GT-R R34 (vehicle-gtr-r34.glb)
+	{"name": "MUSTANG"},   # 1969 Mustang Boss Fastback (vehicle-mustang.glb)
+	{"name": "FORMULA"},   # Open-wheel Formula racer (vehicle-formula.glb)
 ]
 static var car: int = 0
 
