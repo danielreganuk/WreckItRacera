@@ -1,18 +1,16 @@
 extends Node3D
 
-# Title menu. The race track runs live behind it with both rally cars lapping on their own, and the
-# menu sits in a dark panel on the left: title, difficulty, lap count, race and quit.
+# Title menu. The chosen track runs live behind it with both rally cars lapping on their own, and the
+# menu sits in a dark panel on the left: title, track, difficulty, lap count, race and quit.
 
 const DIFFICULTY_NAMES := ["EASY", "MEDIUM", "HARD"]
-const DIFFICULTY_BLURBS := [
-	"Relaxed rival. Learn the track.",
-	"A fair fight to the line.",
-	"Fast and precise. Save your grapples.",
-]
 
 var start_button: Button
-var blurb: Label
+var track_blurb: Label
 var content: Control
+var world: Node3D
+var best_badge: PanelContainer
+var best_time: Label
 
 func _ready() -> void:
 	build_background()
@@ -22,7 +20,9 @@ func _ready() -> void:
 # The real track with both cars driving it, followed by the race camera
 
 func build_background() -> void:
-	var world: Node3D = preload("res://scenes/main.tscn").instantiate()
+	if world != null:
+		world.queue_free()
+	world = load(RaceSettings.track_scene()).instantiate()
 	world.set_script(null)   # scenery only: no race, lights or HUD
 	add_child(world)
 	var rival: Vehicle = world.get_node("AIVehicle")
@@ -59,8 +59,8 @@ func build_ui() -> void:
 	var margin := MarginContainer.new()
 	margin.anchor_bottom = 1.0
 	margin.add_theme_constant_override("margin_left", 72)
-	margin.add_theme_constant_override("margin_top", 34)
-	margin.add_theme_constant_override("margin_bottom", 26)
+	margin.add_theme_constant_override("margin_top", 30)
+	margin.add_theme_constant_override("margin_bottom", 22)
 	ui.add_child(margin)
 	content = margin
 
@@ -80,9 +80,24 @@ func build_ui() -> void:
 	title.add_child(title_line("WRECK IT", Color.WHITE))
 	title.add_child(title_line("RACERS", UIStyle.YELLOW))
 	column.add_child(title)
-	column.add_child(spacer(10))
+	column.add_child(spacer(8))
 	column.add_child(UIStyle.stripes(388, 6, 4))
-	column.add_child(spacer(22))
+	column.add_child(spacer(16))
+
+	# Track
+	column.add_child(section_label("TRACK"))
+	var track_row := segment_row()
+	column.add_child(track_row)
+	var track_group := ButtonGroup.new()
+	for i in RaceSettings.TRACKS.size():
+		var button := segment_button(RaceSettings.TRACKS[i]["name"], 190, track_group)
+		button.button_pressed = i == RaceSettings.track
+		button.pressed.connect(set_track.bind(i))
+		track_row.add_child(button)
+	track_blurb = UIStyle.label(RaceSettings.TRACKS[RaceSettings.track]["blurb"], 15, false, UIStyle.MUTED)
+	column.add_child(spacer(6))
+	column.add_child(track_blurb)
+	column.add_child(spacer(10))
 
 	# Difficulty
 	column.add_child(section_label("DIFFICULTY"))
@@ -92,13 +107,9 @@ func build_ui() -> void:
 	for i in DIFFICULTY_NAMES.size():
 		var button := segment_button(DIFFICULTY_NAMES[i], 124, difficulty_group)
 		button.button_pressed = i == RaceSettings.difficulty
-		button.pressed.connect(set_difficulty.bind(i))
+		button.pressed.connect(func(): RaceSettings.difficulty = i as RaceSettings.Difficulty)
 		difficulty_row.add_child(button)
-	blurb = UIStyle.label("", 15, false, UIStyle.MUTED)
-	column.add_child(spacer(8))
-	column.add_child(blurb)
-	set_difficulty(RaceSettings.difficulty)
-	column.add_child(spacer(14))
+	column.add_child(spacer(12))
 
 	# Laps
 	column.add_child(section_label("LAPS"))
@@ -110,44 +121,45 @@ func build_ui() -> void:
 		button.button_pressed = laps == RaceSettings.laps
 		button.pressed.connect(func(): RaceSettings.laps = laps)
 		lap_row.add_child(button)
-	column.add_child(spacer(28))
+	column.add_child(spacer(20))
 
-	# Actions
+	# Actions: race, with quit alongside
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	column.add_child(actions)
 	start_button = Button.new()
 	start_button.text = "START RACE"
-	start_button.custom_minimum_size = Vector2(388, 70)
-	start_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	UIStyle.style_button(start_button, true, 30)
-	start_button.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
-	column.add_child(start_button)
-	column.add_child(spacer(10))
+	start_button.custom_minimum_size = Vector2(280, 64)
+	UIStyle.style_button(start_button, true, 28)
+	start_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.track_scene()))
+	actions.add_child(start_button)
 	var quit_button := Button.new()
 	quit_button.text = "QUIT"
-	quit_button.custom_minimum_size = Vector2(388, 52)
-	quit_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	quit_button.custom_minimum_size = Vector2(100, 64)
 	UIStyle.style_button(quit_button, false, 20)
 	quit_button.pressed.connect(func(): get_tree().quit())
-	column.add_child(quit_button)
+	actions.add_child(quit_button)
 
-	# Session best lap, as a badge in the top right
-	if RaceSettings.best_lap > 0.0:
-		var badge := PanelContainer.new()
-		badge.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 12, 14))
-		badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-		badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-		badge.offset_right = -32
-		badge.offset_top = 32
-		ui.add_child(badge)
-		var best := VBoxContainer.new()
-		best.add_theme_constant_override("separation", 0)
-		best.add_child(UIStyle.label("SESSION BEST LAP", 13, false, UIStyle.MUTED))
-		best.add_child(UIStyle.label(RaceSettings.format_time(RaceSettings.best_lap), 30, true, UIStyle.YELLOW))
-		badge.add_child(best)
+	# Session best lap on the chosen track, as a badge in the top right
+	best_badge = PanelContainer.new()
+	best_badge.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 12, 14))
+	best_badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	best_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	best_badge.offset_right = -32
+	best_badge.offset_top = 32
+	ui.add_child(best_badge)
+	var best := VBoxContainer.new()
+	best.add_theme_constant_override("separation", 0)
+	best.add_child(UIStyle.label("SESSION BEST LAP", 13, false, UIStyle.MUTED))
+	best_time = UIStyle.label("", 30, true, UIStyle.YELLOW)
+	best.add_child(best_time)
+	best_badge.add_child(best)
+	update_best_badge()
 
 	# Controls along the bottom
 	var push := Control.new()
 	push.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	push.custom_minimum_size.y = 12
+	push.custom_minimum_size.y = 10
 	column.add_child(push)
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 26)
@@ -169,9 +181,18 @@ func build_ui() -> void:
 	tween.tween_property(margin, "modulate:a", 1.0, 0.6)
 	tween.tween_property(margin, "position:x", 0.0, 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-func set_difficulty(index: int) -> void:
-	RaceSettings.difficulty = index as RaceSettings.Difficulty
-	blurb.text = DIFFICULTY_BLURBS[index]
+func set_track(index: int) -> void:
+	if index == RaceSettings.track:
+		return
+	RaceSettings.track = index
+	track_blurb.text = RaceSettings.TRACKS[index]["blurb"]
+	update_best_badge()
+	build_background()
+
+func update_best_badge() -> void:
+	var best_lap: float = RaceSettings.best_lap_for(RaceSettings.track_scene())
+	best_badge.visible = best_lap > 0.0
+	best_time.text = RaceSettings.format_time(best_lap)
 
 func title_line(text: String, colour: Color) -> Label:
 	var line := UIStyle.label(text, 84, true, colour)

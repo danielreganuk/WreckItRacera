@@ -2,12 +2,13 @@ extends Node3D
 
 # Runs a race: applies the AI difficulty, holds the cars on the grid until the F1-style start lights
 # go out, counts laps against the lap limit chosen in the menu, times the player's laps, tracks
-# race positions and shows the results when the player finishes.
+# race positions and shows the results when the player finishes. From lights out, a random event
+# (race-events.gd) is drawn every 12 seconds.
 # Press Escape during a race to go back to the menu.
 
 const LIGHT_INTERVAL: float = 0.9          # a new pair of lights every this many seconds
 const LIGHTS_OUT_DELAY := Vector2(0.5, 1.6) # random hold with all five lit, like F1
-const FINISH_LINE := Vector3(3.746, 0, 3.746)   # under the start arch
+@export var finish_line := Vector3(3.746, 0, 3.746)   # under the start arch
 
 @onready var ai_vehicle: Vehicle = $AIVehicle
 @onready var player: Vehicle = $Vehicle
@@ -39,6 +40,9 @@ var last_lap: float = 0.0
 var finish_order: Array[Vehicle] = []
 var player_finished: bool = false
 
+var events: RaceEvents
+var wrong_way_for: float = 0.0   # how long the player has been facing back down the track
+
 func _ready() -> void:
 	var settings := RaceSettings.ai_settings()
 	ai_vehicle.ai_max_throttle = settings["max_throttle"]
@@ -57,8 +61,12 @@ func _ready() -> void:
 	beep_light = make_beep(620.0, 0.18)
 	beep_go = make_beep(1240.0, 0.45)
 
+	events = RaceEvents.new()
+	add_child(events)
+	events.setup(self, hud, player)
+
 	track = ai_vehicle.waypoints
-	finish_s = path_param(FINISH_LINE)
+	finish_s = path_param(finish_line)
 	for car in vehicles():
 		car.controls_locked = true
 		var s := path_param(car.sphere.global_position)
@@ -82,6 +90,7 @@ func _process(delta: float) -> void:
 	elif not player_finished:
 		race_time += delta
 	update_progress()
+	update_wrong_way(delta)
 	update_hud()
 
 # Start lights: one pair every LIGHT_INTERVAL, then all go out after a random hold and the race starts
@@ -100,6 +109,7 @@ func run_start_lights(delta: float) -> void:
 		play_beep(beep_go)
 		for car in vehicles():
 			car.controls_locked = false
+		events.start()
 
 # Positions and laps
 
@@ -158,9 +168,11 @@ func on_lap_completed(car: Vehicle, done: int) -> void:
 func finish_race() -> void:
 	player_finished = true
 	player.controls_locked = true
-	var new_record: bool = RaceSettings.best_lap == 0.0 or best_lap < RaceSettings.best_lap
+	events.stop()
+	var previous: float = RaceSettings.best_lap_for(scene_file_path)
+	var new_record: bool = previous == 0.0 or best_lap < previous
 	if new_record:
-		RaceSettings.best_lap = best_lap
+		RaceSettings.best_laps[scene_file_path] = best_lap
 	var place: int = finish_order.find(player) + 1
 	hud.show_toast("FINISH", "")
 	get_tree().create_timer(1.2).timeout.connect(func():
@@ -181,6 +193,19 @@ func update_hud() -> void:
 	var current: float = race_time - lap_start if racing and not player_finished else (last_lap if player_finished else 0.0)
 	hud.set_times(current, best_lap, last_lap)
 	hud.set_hooks(player.hook_charges, Vehicle.HOOK_CHARGES, player.can_fire_hook())
+	hud.set_wrong_way(wrong_way_for > 0.6)
+
+# The player is going the wrong way when the car points back down the track
+func update_wrong_way(delta: float) -> void:
+	if not racing or player_finished or track.size() < 2:
+		wrong_way_for = 0.0
+		return
+	var n: int = track.size()
+	var i: int = int(last_s[player]) % n
+	var along: Vector3 = track[(i + 1) % n] - track[i]
+	along.y = 0.0
+	var facing: float = player.car_axes()[0].dot(along.normalized())
+	wrong_way_for = wrong_way_for + delta if facing < -0.4 else 0.0
 
 # A short sine beep with a soft attack and release
 

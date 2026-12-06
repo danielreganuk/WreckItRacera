@@ -103,6 +103,50 @@ var rope_mesh: MeshInstance3D
 var ghost_with: Vehicle = null
 var ghost_time: float = 0.0
 
+# Gravel: a little slower and looser than tarmac, and the wheels throw up soil and dust
+
+const GRAVEL_SPEED: float = 0.92   # top speed on gravel, as a share of tarmac top speed
+const GRAVEL_STEER: float = 1.12   # the tail steps out a little more
+const SOIL_LIGHT := Color(0.84, 0.62, 0.44)
+const SOIL_DARK := Color(0.42, 0.27, 0.17)
+const DUST := Color(0.88, 0.76, 0.62, 0.6)
+
+var gravel_stage: Node = null
+var gravel_checked: bool = false
+var on_gravel: bool = false
+var air_time: float = 0.0
+var clods: Array[GPUParticles3D] = []
+var dust: GPUParticles3D
+var landing_puff: GPUParticles3D
+var shake_phase: float = randf() * 100.0
+
+# Random race events (see race-events.gd): each one sets a timer here and the car does the rest
+
+const CAR_LAYER: int = 2           # render layer for everything on the car, so bomb decals skip it
+const BOOST: float = 1.7           # mega boost: top speed multiplier
+const DRIVE_DAMP: float = 4.0      # the sphere's normal angular damping (matches vehicle.tscn)
+const UTURN_TIME: float = 0.5      # how long the 180 takes
+const WRONG_WAY_TIME: float = 0.9  # after the 180 the car carries on the wrong way on its own
+
+# No grip: full speed, but the tail is loose. The car slides wider, the steering is twitchier, and
+# holding a lot of lock at speed builds up spin risk until the car spins out. Easing off the
+# steering, or the speed, lets the risk drain away again.
+const LOOSE_DAMP: float = 1.8      # lower than DRIVE_DAMP, so the car keeps sliding the old way
+const LOOSE_STEER: float = 1.5     # steering multiplier
+const LOOSE_GRIP: float = 0.25     # lock x speed (0 to 1) above which spin risk builds
+const LOOSE_RISK_RATE: float = 3.5 # how fast it builds past that
+const LOOSE_RECOVER: float = 0.8   # how fast it drains when the car is back under control
+
+var boost_time: float = 0.0
+var loose_time: float = 0.0
+var spin_risk: float = 0.0
+var spin_limit: float = randf_range(0.7, 1.1)   # risk at which the car goes; a little different every time
+var uturn_left: float = 0.0        # radians still to turn
+var uturn_dir: float = 1.0
+var wrong_way_time: float = 0.0
+var flames: Array[GPUParticles3D] = []
+var headlights: Array[Light3D] = []
+
 # Public Functions
 
 func get_vehicle_position() -> Vector3: return vehicle_model.global_position
@@ -111,6 +155,15 @@ func _ready() -> void:
 	add_to_group("vehicles")
 	apply_livery()
 	make_hook_visuals()
+	make_gravel_effects()
+	make_event_effects()
+	set_render_layer(vehicle_model)
+
+func set_render_layer(node: Node) -> void:
+	for child in node.get_children():
+		if child is GeometryInstance3D:
+			child.layers = CAR_LAYER
+		set_render_layer(child)
 
 # Paint the body and set the race number on both doors
 
@@ -138,6 +191,8 @@ func _physics_process(delta):
 
 	check_car_contacts()
 
+	update_surface()
+
 	handle_input(delta)
 
 	update_hook(delta)
@@ -149,12 +204,16 @@ func _physics_process(delta):
 		vehicle_model.rotate_y(spin_speed * delta)
 		spin_speed = lerpf(spin_speed, 0.0, delta * 2.0)
 
+	update_events(delta)
+
 	var direction = sign(linear_speed)
 	if direction == 0: direction = sign(input.z) if abs(input.z) > 0.1 else 1
 
 	var steering_grip = clamp(abs(linear_speed), 0.2, 1.0)
 
 	var target_angular = -input.x * steering_grip * 4 * direction
+	if on_gravel: target_angular *= GRAVEL_STEER
+	if loose_time > 0.0: target_angular *= LOOSE_STEER
 	angular_speed = lerp(angular_speed, target_angular, delta * 4)
 
 	vehicle_model.rotate_y(angular_speed * delta)
@@ -204,6 +263,7 @@ func _physics_process(delta):
 	effect_body(delta)
 	effect_wheels(delta)
 	effect_trails()
+	effect_gravel(delta)
 
 # Handle input when vehicle is colliding with ground
 
@@ -217,8 +277,19 @@ func handle_input(delta):
 		else:
 			input.x = Input.get_axis("left", "right")
 			input.z = Input.get_axis("back", "forward")
+		if on_gravel:
+			input.z *= GRAVEL_SPEED
+		if boost_time > 0.0 and input.z > 0.0:
+			input.z *= BOOST
+	# During and just after a U-turn the car drives itself, the wrong way
+	if (uturn_left > 0.0 or wrong_way_time > 0.0) and not controls_locked:
+		input = Vector3(0.0, 0.0, 0.8)
 
-	sphere.angular_velocity += vehicle_model.get_global_transform().basis.x * (linear_speed * 100) * delta
+	# On ice the sphere keeps rolling the old way for longer. The drive is scaled with the damping so
+	# top speed stays the same and only the grip changes.
+	var damp: float = LOOSE_DAMP if loose_time > 0.0 else DRIVE_DAMP
+	sphere.angular_damp = damp
+	sphere.angular_velocity += vehicle_model.get_global_transform().basis.x * (linear_speed * 100 * damp / DRIVE_DAMP) * delta
 
 # Steer towards the next waypoint (world positions, looped in order)
 
@@ -273,6 +344,14 @@ func effect_body(delta):
 		vehicle_body.rotation.z = calculated_lean
 
 		vehicle_body.position = vehicle_body.position.lerp(Vector3(0, 0.2, 0), delta * 5)
+
+		# Gravel rattles the body, more the faster the car goes
+		if on_gravel and raycast.is_colliding():
+			var t: float = Time.get_ticks_msec() * 0.001 + shake_phase
+			var k: float = clampf(absf(linear_speed), 0.0, 1.0)
+			vehicle_body.rotation.x += (sin(t * 31.0) * 0.6 + sin(t * 53.0) * 0.4) * 0.012 * k
+			vehicle_body.rotation.z += (sin(t * 27.0) * 0.6 + sin(t * 47.0) * 0.4) * 0.016 * k
+			vehicle_body.position.y += absf(sin(t * 39.0)) * 0.025 * k
 
 func effect_wheels(delta):
 
@@ -670,16 +749,344 @@ func effect_engine(delta):
 func effect_trails():
 
 	var drift_intensity = abs(linear_speed - acceleration) + (abs(calculated_lean) * 2.0)
+	# With no grip, or while spinning round, smoke whenever the car is moving sideways to where it points
+	if loose_time > 0.0 or uturn_left > 0.0 or spin_time > 0.0:
+		var ground_velocity := Vector3(sphere.linear_velocity.x, 0.0, sphere.linear_velocity.z)
+		if ground_velocity.length() > 2.0:
+			drift_intensity += (1.0 - absf(ground_velocity.normalized().dot(car_axes()[0]))) * 2.0
 	var should_emit = drift_intensity > 0.25
 
-	if trail_left != null: trail_left.emitting = should_emit
-	if trail_right != null: trail_right.emitting = should_emit
+	# On gravel the dust replaces the tyre smoke
+	if trail_left != null: trail_left.emitting = should_emit and not on_gravel
+	if trail_right != null: trail_right.emitting = should_emit and not on_gravel
 
 	var target_volume = -80.0
-	if should_emit: target_volume = remap(clamp(drift_intensity, 0.25, 2.0), 0.25, 2.0, -10.0, 0.0)
+	var target_pitch: float = clamp(abs(linear_speed), 1.0, 3.0)
+	if on_gravel and raycast.is_colliding():
+		# A low crunch that grows with speed and sliding
+		var crunch: float = clampf(absf(linear_speed) + drift_intensity * 0.5, 0.0, 1.5)
+		target_volume = remap(crunch, 0.0, 1.5, -30.0, -6.0)
+		target_pitch = 0.5 + crunch * 0.25
+	elif should_emit: target_volume = remap(clamp(drift_intensity, 0.25, 2.0), 0.25, 2.0, -10.0, 0.0)
 
-	screech_sound.pitch_scale = lerp(screech_sound.pitch_scale, clamp(abs(linear_speed), 1.0, 3.0), 0.1)
+	screech_sound.pitch_scale = lerp(screech_sound.pitch_scale, target_pitch, 0.1)
 	screech_sound.volume_db = lerp(screech_sound.volume_db, target_volume, 10.0 * get_physics_process_delta_time())
+
+# Gravel
+#
+# A track with a gravel stage has a StageBuilder in the "gravel_stage" group; it says where the
+# gravel is. On gravel the rear wheels throw soil clods up behind the car, a dust cloud trails
+# behind it, and landing a jump throws up a big puff.
+
+func update_surface() -> void:
+	if not gravel_checked:
+		gravel_checked = true
+		# The stage from this car's own track (the menu can briefly hold two tracks while swapping)
+		for node in get_tree().get_nodes_in_group("gravel_stage"):
+			if node.owner == owner:
+				gravel_stage = node
+	on_gravel = is_instance_valid(gravel_stage) and gravel_stage.is_gravel(sphere.global_position)
+
+func make_gravel_effects() -> void:
+	# Clods: little tumbling chunks of soil flicked up and back off each rear tyre
+	var soil := Gradient.new()
+	soil.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	soil.colors = PackedColorArray([SOIL_DARK, SOIL_DARK.lerp(SOIL_LIGHT, 0.5), SOIL_LIGHT])
+	var soil_ramp := GradientTexture1D.new()
+	soil_ramp.gradient = soil
+
+	var clod_process := ParticleProcessMaterial.new()
+	clod_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	clod_process.emission_box_extents = Vector3(0.12, 0.02, 0.06)
+	clod_process.direction = Vector3(0, 1.0, -1)
+	clod_process.spread = 28.0
+	clod_process.initial_velocity_min = 2.5
+	clod_process.initial_velocity_max = 6.5
+	clod_process.gravity = Vector3(0, -15, 0)
+	clod_process.damping_min = 0.4
+	clod_process.damping_max = 1.0
+	clod_process.angular_velocity_min = -720.0
+	clod_process.angular_velocity_max = 720.0
+	clod_process.angle_min = -180.0
+	clod_process.angle_max = 180.0
+	clod_process.scale_min = 0.6
+	clod_process.scale_max = 1.5
+	clod_process.color_initial_ramp = soil_ramp
+
+	var clod_material := StandardMaterial3D.new()
+	clod_material.vertex_color_use_as_albedo = true
+	clod_material.vertex_color_is_srgb = true
+	clod_material.roughness = 1.0
+	var clod_mesh := BoxMesh.new()
+	clod_mesh.size = Vector3(0.11, 0.09, 0.12)
+	clod_mesh.material = clod_material
+
+	for x in [0.55, -0.55]:
+		var emitter := GPUParticles3D.new()
+		emitter.position = Vector3(x, 0.1, -0.66)
+		emitter.amount = 64
+		emitter.lifetime = 0.8
+		emitter.randomness = 0.4
+		emitter.fixed_fps = 60
+		emitter.local_coords = false
+		emitter.emitting = false
+		emitter.process_material = clod_process
+		emitter.draw_pass_1 = clod_mesh
+		emitter.visibility_aabb = AABB(Vector3(-8, -3, -8), Vector3(16, 8, 16))
+		vehicle_model.add_child(emitter)
+		clods.append(emitter)
+
+	# Dust: soft billboards that hang in the air behind the car and slowly spread out
+	var dust_material := StandardMaterial3D.new()
+	dust_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dust_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dust_material.vertex_color_use_as_albedo = true
+	dust_material.vertex_color_is_srgb = true
+	dust_material.albedo_texture = preload("res://sprites/smoke.png")
+	dust_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dust_material.billboard_keep_scale = true
+	dust_material.disable_receive_shadows = true
+	dust_material.proximity_fade_enabled = true
+	dust_material.proximity_fade_distance = 0.4
+	var dust_mesh := QuadMesh.new()
+	dust_mesh.material = dust_material
+
+	var grow := Curve.new()
+	grow.add_point(Vector2(0.0, 0.35))
+	grow.add_point(Vector2(1.0, 1.0))
+	var grow_texture := CurveTexture.new()
+	grow_texture.curve = grow
+	var fade := Curve.new()
+	fade.add_point(Vector2(0.0, 0.0))
+	fade.add_point(Vector2(0.15, 1.0))
+	fade.add_point(Vector2(1.0, 0.0))
+	var fade_texture := CurveTexture.new()
+	fade_texture.curve = fade
+
+	var dust_process := ParticleProcessMaterial.new()
+	dust_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	dust_process.emission_box_extents = Vector3(0.6, 0.05, 0.1)
+	dust_process.direction = Vector3(0, 0.6, -1)
+	dust_process.spread = 35.0
+	dust_process.initial_velocity_min = 0.6
+	dust_process.initial_velocity_max = 2.0
+	dust_process.gravity = Vector3(0, 0.5, 0)
+	dust_process.damping_min = 1.2
+	dust_process.damping_max = 2.0
+	dust_process.angle_min = -180.0
+	dust_process.angle_max = 180.0
+	dust_process.scale_min = 1.1
+	dust_process.scale_max = 2.3
+	dust_process.scale_curve = grow_texture
+	dust_process.alpha_curve = fade_texture
+	dust_process.color = DUST
+
+	dust = GPUParticles3D.new()
+	dust.position = Vector3(0, 0.2, -0.8)
+	dust.amount = 56
+	dust.lifetime = 1.6
+	dust.fixed_fps = 60
+	dust.local_coords = false
+	dust.emitting = false
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dust.process_material = dust_process
+	dust.draw_pass_1 = dust_mesh
+	dust.visibility_aabb = AABB(Vector3(-10, -3, -10), Vector3(20, 10, 20))
+	vehicle_model.add_child(dust)
+
+	# Landing a jump: one burst of dust and soil out to all sides
+	var puff_process := dust_process.duplicate() as ParticleProcessMaterial
+	puff_process.emission_box_extents = Vector3(0.8, 0.05, 1.1)
+	puff_process.direction = Vector3(0, 0.25, 0)
+	puff_process.spread = 180.0
+	puff_process.initial_velocity_min = 1.5
+	puff_process.initial_velocity_max = 3.5
+	puff_process.scale_min = 1.4
+	puff_process.scale_max = 2.6
+	puff_process.color = Color(DUST.r, DUST.g, DUST.b, 0.8)
+
+	landing_puff = GPUParticles3D.new()
+	landing_puff.position = Vector3(0, 0.15, 0)
+	landing_puff.amount = 28
+	landing_puff.lifetime = 1.3
+	landing_puff.one_shot = true
+	landing_puff.explosiveness = 0.95
+	landing_puff.fixed_fps = 60
+	landing_puff.local_coords = false
+	landing_puff.emitting = false
+	landing_puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	landing_puff.process_material = puff_process
+	landing_puff.draw_pass_1 = dust_mesh
+	landing_puff.visibility_aabb = AABB(Vector3(-10, -3, -10), Vector3(20, 10, 20))
+	vehicle_model.add_child(landing_puff)
+
+func effect_gravel(delta: float) -> void:
+	var grounded: bool = raycast.is_colliding()
+	if not grounded:
+		air_time += delta
+	else:
+		if air_time > 0.25 and on_gravel:
+			landing_puff.restart()
+		air_time = 0.0
+
+	var ground_speed: float = Vector2(sphere.linear_velocity.x, sphere.linear_velocity.z).length()
+	var slide: float = absf(linear_speed - acceleration) + absf(calculated_lean) * 2.0
+	var active: bool = on_gravel and grounded and ground_speed > 1.0
+	# More soil when fast, when sliding, and when spinning the wheels away from a standstill
+	var intensity: float = clampf(ground_speed / 10.0, 0.0, 1.0) * 0.65 + clampf(slide, 0.0, 1.0) * 0.45
+	if input.z > 0.5 and ground_speed < 5.0:
+		intensity += 0.3
+	for emitter in clods:
+		emitter.emitting = active
+		emitter.amount_ratio = clampf(intensity, 0.2, 1.0)
+	dust.emitting = active and ground_speed > 2.0
+	dust.amount_ratio = clampf(intensity, 0.3, 1.0)
+
+# Random race events
+#
+# race-events.gd picks the event; these are what it does to each car.
+
+func make_event_effects() -> void:
+	# Mega boost: flames out of the two exhausts. Additive, so they glow.
+	var fire := Gradient.new()
+	fire.offsets = PackedFloat32Array([0.0, 0.25, 0.6, 1.0])
+	fire.colors = PackedColorArray([Color(0.6, 0.7, 1.0, 0.55), Color(1.0, 0.55, 0.12, 0.45), Color(0.9, 0.2, 0.03, 0.3), Color(0.3, 0.05, 0.0, 0.0)])
+	var fire_ramp := GradientTexture1D.new()
+	fire_ramp.gradient = fire
+	var shrink := Curve.new()
+	shrink.add_point(Vector2(0.0, 1.0))
+	shrink.add_point(Vector2(1.0, 0.25))
+	var shrink_texture := CurveTexture.new()
+	shrink_texture.curve = shrink
+
+	var flame_process := ParticleProcessMaterial.new()
+	flame_process.direction = Vector3(0, 0.15, -1)
+	flame_process.spread = 7.0
+	flame_process.initial_velocity_min = 5.0
+	flame_process.initial_velocity_max = 8.0
+	flame_process.gravity = Vector3(0, 1.0, 0)
+	flame_process.damping_min = 4.0
+	flame_process.damping_max = 6.0
+	flame_process.scale_min = 0.22
+	flame_process.scale_max = 0.38
+	flame_process.scale_curve = shrink_texture
+	flame_process.color_ramp = fire_ramp
+
+	var flame_material := StandardMaterial3D.new()
+	flame_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flame_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	flame_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flame_material.vertex_color_use_as_albedo = true
+	flame_material.albedo_texture = preload("res://sprites/smoke.png")
+	flame_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	flame_material.disable_receive_shadows = true
+	var flame_mesh := QuadMesh.new()
+	flame_mesh.material = flame_material
+
+	for x in [0.28, -0.28]:
+		var emitter := GPUParticles3D.new()
+		emitter.position = Vector3(x, 0.24, -0.98)
+		emitter.amount = 14
+		emitter.lifetime = 0.2
+		emitter.fixed_fps = 60
+		emitter.local_coords = true   # a short jet that stays on the exhaust, not a trail
+		emitter.emitting = false
+		emitter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		emitter.process_material = flame_process
+		emitter.draw_pass_1 = flame_mesh
+		emitter.visibility_aabb = AABB(Vector3(-6, -2, -6), Vector3(12, 6, 12))
+		vehicle_model.add_child(emitter)
+		flames.append(emitter)
+
+	# Nightfall: two headlights and a red glow at the back, off until it gets dark
+	for x in [0.42, -0.42]:
+		var lamp := SpotLight3D.new()
+		lamp.position = Vector3(x, 0.45, 0.9)
+		lamp.rotation = Vector3(-0.12, PI, 0.0)   # spotlights shine down -z; the car faces +z
+		lamp.light_color = Color(1.0, 0.95, 0.82)
+		lamp.light_energy = 0.0
+		lamp.spot_range = 24.0
+		lamp.spot_angle = 26.0
+		lamp.spot_attenuation = 0.6
+		lamp.visible = false
+		vehicle_model.add_child(lamp)
+		headlights.append(lamp)
+	var tail := OmniLight3D.new()
+	tail.position = Vector3(0, 0.5, -1.1)
+	tail.light_color = Color(1.0, 0.1, 0.05)
+	tail.light_energy = 0.0
+	tail.omni_range = 2.5
+	tail.visible = false
+	vehicle_model.add_child(tail)
+	headlights.append(tail)
+
+func update_events(delta: float) -> void:
+	boost_time = maxf(boost_time - delta, 0.0)
+	wrong_way_time = maxf(wrong_way_time - delta, 0.0)
+	if loose_time > 0.0:
+		loose_time -= delta
+		update_spin_risk(delta)
+	else:
+		spin_risk = 0.0
+	if uturn_left > 0.0:
+		var step: float = minf(uturn_left, PI / UTURN_TIME * delta)
+		vehicle_model.rotate_y(step * uturn_dir)
+		uturn_left -= step
+		if uturn_left <= 0.0:
+			wrong_way_time = WRONG_WAY_TIME
+	var flaming: bool = boost_time > 0.0 and input.z > 0.1
+	for emitter in flames:
+		emitter.emitting = flaming
+
+# No grip: too much lock at speed for too long and the tail comes round
+func update_spin_risk(delta: float) -> void:
+	var hard: float = absf(input.x) * clampf(absf(linear_speed), 0.0, 1.0)
+	if raycast.is_colliding() and spin_time <= 0.0 and uturn_left <= 0.0 and hard > LOOSE_GRIP:
+		spin_risk += (hard - LOOSE_GRIP) * LOOSE_RISK_RATE * delta
+	else:
+		spin_risk = maxf(spin_risk - LOOSE_RECOVER * delta, 0.0)
+	if spin_risk >= spin_limit:
+		spin_risk = 0.0
+		spin_limit = randf_range(0.7, 1.1)
+		# The nose keeps going the way it was turning: anything from a half to most of a full spin
+		spin_out(-signf(input.x) * randf_range(7.0, 14.0), 0.9)
+
+# Spin the car round 180 degrees; it then drives the wrong way for a moment before control returns
+func start_uturn() -> void:
+	uturn_left = PI
+	uturn_dir = 1.0 if randf() < 0.5 else -1.0
+	angular_speed = 0.0
+
+# Brightness 0 (day, lights off) to 1 (full night)
+func set_headlights(amount: float) -> void:
+	for lamp in headlights:
+		lamp.visible = amount > 0.01
+		lamp.light_energy = amount * (2.5 if lamp is OmniLight3D else 9.0)
+
+# A bomb went off at `from`: throw the car away from it, up in the air and spinning
+func blast(from: Vector3, strength: float) -> void:
+	var away: Vector3 = sphere.global_position - from
+	away.y = 0.0
+	if away.length() < 0.3:
+		away = -car_axes()[0]
+	away = away.normalized()
+	var wanted: Vector3 = sphere.linear_velocity * 0.25 + away * 9.0 * strength
+	wanted.y = 6.5 * strength
+	sphere.apply_central_impulse((wanted - sphere.linear_velocity) * sphere.mass)
+	sphere.angular_velocity *= 0.2
+	linear_speed = 0.0
+	spin_out((1.0 if randf() < 0.5 else -1.0) * 8.0 * strength, 1.0)
+	_play_impact(6.0)
+
+# Earthquake: a random hop and shove while on the ground
+func jolt(strength: float) -> void:
+	if not raycast.is_colliding():
+		return
+	var shove := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)) * 1.6 * strength
+	shove.y = randf_range(2.2, 3.6) * strength
+	sphere.apply_central_impulse(shove * sphere.mass)
+	angular_speed += randf_range(-1.5, 1.5) * strength
+	landing_puff.restart()
 
 # Align vehicle with normal
 

@@ -10,8 +10,22 @@ static var difficulty: Difficulty = Difficulty.MEDIUM
 const LAP_CHOICES: Array[int] = [1, 3, 5, 10]
 static var laps: int = 3
 
-# Fastest lap driven this session, in seconds (0 = none yet)
-static var best_lap: float = 0.0
+const TRACKS: Array[Dictionary] = [
+	{"name": "TIMBERLINE", "scene": "res://scenes/timberline.tscn",
+		"blurb": "Long lap: tarmac, then a gravel forest stage with a jump."},
+	{"name": "SPRINT", "scene": "res://scenes/main.tscn",
+		"blurb": "Short tarmac circuit. Quick, close laps."},
+]
+static var track: int = 0
+
+static func track_scene() -> String:
+	return TRACKS[track]["scene"]
+
+# Fastest lap driven this session on each track, in seconds, by scene path
+static var best_laps: Dictionary = {}
+
+static func best_lap_for(scene: String) -> float:
+	return best_laps.get(scene, 0.0)
 
 static func format_time(seconds: float) -> String:
 	var total_ms: int = int(round(seconds * 1000.0))

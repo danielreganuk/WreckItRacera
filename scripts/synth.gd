@@ -1,0 +1,91 @@
+class_name Synth
+extends RefCounted
+
+# Sound effects made in code, so no extra audio files ship with the game. Each one is built the
+# first time it is asked for and then reused.
+
+const RATE: int = 22050
+
+static var _cache: Dictionary = {}
+
+static func to_wav(samples: PackedFloat32Array, loop: bool = false) -> AudioStreamWAV:
+	var peak: float = 0.001
+	for v in samples:
+		peak = maxf(peak, absf(v))
+	var data := PackedByteArray()
+	data.resize(samples.size() * 2)
+	for i in samples.size():
+		data.encode_s16(i * 2, int(samples[i] / peak * 0.95 * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = RATE
+	wav.stereo = false
+	wav.data = data
+	if loop:
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_end = samples.size()
+	return wav
+
+# An explosion: a noise burst that darkens as it dies away, over a low thump
+static func boom() -> AudioStreamWAV:
+	if not _cache.has("boom"):
+		var n: int = int(RATE * 1.5)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var a: float = 0.0
+		var b: float = 0.0
+		var phase: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			var k: float = lerpf(0.55, 0.035, minf(t / 0.7, 1.0))
+			a += (randf_range(-1.0, 1.0) - a) * k
+			b += (a - b) * k
+			phase += TAU * (62.0 - 30.0 * minf(t, 1.0)) / RATE
+			var thump: float = sin(phase) * exp(-t * 5.0)
+			var envelope: float = minf(t / 0.003, 1.0) * exp(-t * 2.8)
+			s[i] = (b * 3.0 + thump * 0.9) * envelope
+		_cache["boom"] = to_wav(s)
+	return _cache["boom"]
+
+# A falling bomb: a falling tone that gets louder as it comes down
+static func whistle(duration: float) -> AudioStreamWAV:
+	var key: String = "whistle%.2f" % duration
+	if not _cache.has(key):
+		var n: int = int(RATE * duration)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var phase: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			var u: float = t / duration
+			phase += TAU * 1700.0 * pow(0.35, u) / RATE
+			var envelope: float = (0.25 + 0.75 * u) * minf((duration - t) / 0.03, 1.0) * minf(t / 0.05, 1.0)
+			s[i] = (sin(phase) + sin(phase * 2.01) * 0.15) * envelope
+		_cache[key] = to_wav(s)
+	return _cache[key]
+
+# A low, rolling rumble that loops without a click
+static func rumble() -> AudioStreamWAV:
+	if not _cache.has("rumble"):
+		var n: int = int(RATE * 2.0)
+		var fade: int = int(RATE * 0.15)
+		var raw := PackedFloat32Array()
+		raw.resize(n + fade)
+		var a: float = 0.0
+		var b: float = 0.0
+		for i in raw.size():
+			var t: float = float(i) / RATE
+			a += (randf_range(-1.0, 1.0) - a) * 0.06
+			b += (a - b) * 0.06
+			var wobble: float = 0.6 + 0.4 * sin(TAU * 3.1 * t) * sin(TAU * 1.3 * t)
+			raw[i] = b * wobble
+		# Blend the extra tail into the start so the loop point is seamless
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			s[i] = raw[i]
+			if i < fade:
+				var w: float = float(i) / fade
+				s[i] = raw[i] * w + raw[n + i] * (1.0 - w)
+		_cache["rumble"] = to_wav(s, true)
+	return _cache["rumble"]
