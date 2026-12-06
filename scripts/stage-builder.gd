@@ -283,33 +283,11 @@ func cell_near_gravel(cell: Vector2i) -> bool:
 # Gravel surface: a ribbon along the path, with darker wheel ruts, a pale crown, loose edges and a
 # grassy verge, all in vertex colours so it blends into the grass
 
-func gravel_material() -> StandardMaterial3D:
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.08
-	noise.fractal_octaves = 3
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 1.0])
-	ramp.colors = PackedColorArray([Color(0.78, 0.78, 0.78), Color(1, 1, 1)])
-	var tex := NoiseTexture2D.new()
-	tex.noise = noise
-	tex.color_ramp = ramp
-	tex.seamless = true
-	tex.width = 256
-	tex.height = 256
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.albedo_texture = tex
-	mat.uv1_triplanar = false
-	mat.roughness = 1.0
-	return mat
+func gravel_material() -> Material:
+	return TrackMaterials.road_material("", Color(1.0, 0.78, 0.15))
 
-func flat_material() -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
-	return mat
+func flat_material() -> Material:
+	return TrackMaterials.structure_material("", Color(1.0, 0.78, 0.15))
 
 # Cross-section across the road: offset from the centre line and colour
 func cross_section(w: float) -> Array:
@@ -344,10 +322,14 @@ func build_gravel_surface() -> void:
 		var cur: Array = section_points(i, true)
 		for k in prev.size() - 1:
 			var quad := [prev[k], prev[k + 1], cur[k + 1], cur[k]]
+			var u0: float = absf(cross_section(half_width_at(path_s[i - 1]))[k][0]) / maxf(half_width_at(path_s[i - 1]), 1.0)
+			var u1: float = absf(cross_section(half_width_at(path_s[i - 1]))[k + 1][0]) / maxf(half_width_at(path_s[i - 1]), 1.0)
+			var uvs := [Vector2(u0, path_s[i - 1]), Vector2(u1, path_s[i - 1]), Vector2(u1, path_s[i]), Vector2(u0, path_s[i])]
 			for idx in [0, 2, 1, 0, 3, 2]:
 				var v: Array = quad[idx]
 				st.set_color(v[1])
-				st.set_uv(Vector2(v[0].x, v[0].z) * 0.09)
+				st.set_uv(uvs[idx])
+				st.set_uv2(Vector2(0.25, 0.0))   # gravel surface
 				st.add_vertex(v[0])
 		prev = cur
 	st.generate_normals()
@@ -357,16 +339,21 @@ func build_gravel_surface() -> void:
 	mesh_instance.material_override = gravel_material()
 	add_child(mesh_instance)
 
-	# A plain grass floor under the whole stage, for the cells that have no tile
-	var floor_mesh := PlaneMesh.new()
-	floor_mesh.size = Vector2(scenery_cells.size.x + 8, scenery_cells.size.y + 8) * TILE
-	var floor_material := StandardMaterial3D.new()
-	floor_material.albedo_color = GRASS
-	floor_material.roughness = 1.0
-	floor_mesh.material = floor_material
+	# Textured grass floor under the whole stage, for the cells that have no tile
+	var floor_size := Vector2(scenery_cells.size.x + 8, scenery_cells.size.y + 8) * TILE
+	var fst := SurfaceTool.new()
+	fst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hx: float = floor_size.x * 0.5
+	var hz: float = floor_size.y * 0.5
+	var fpts := [Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz), Vector3(hx, 0, hz), Vector3(-hx, 0, hz)]
+	for idx in [0, 1, 2, 0, 2, 3]:
+		fst.set_color(GRASS)
+		fst.set_normal(Vector3.UP)
+		fst.add_vertex(fpts[idx])
 	var floor := MeshInstance3D.new()
 	floor.name = "GrassFloor"
-	floor.mesh = floor_mesh
+	floor.mesh = fst.commit()
+	floor.material_override = TrackMaterials.terrain_material("", Color(1.0, 0.78, 0.15))
 	var centre: Vector2 = (Vector2(scenery_cells.position) + Vector2(scenery_cells.size) * 0.5) * TILE
 	floor.position = Vector3(centre.x, VISUAL_Y - 0.02, centre.y)
 	add_child(floor)

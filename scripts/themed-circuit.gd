@@ -48,11 +48,7 @@ func _ready() -> void:
 	super()
 	if has_glow_geometry:
 		glow_st.generate_normals()
-		var gmat := StandardMaterial3D.new()
-		gmat.vertex_color_use_as_albedo = true
-		gmat.vertex_color_is_srgb = true
-		gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		var mesh_inst := add_mesh("ThemeGlow", glow_st, gmat)
+		var mesh_inst := add_mesh("ThemeGlow", glow_st, TrackMaterials.glow_material())
 		mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func apply_environment() -> void:
