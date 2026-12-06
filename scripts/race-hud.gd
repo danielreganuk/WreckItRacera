@@ -5,6 +5,7 @@ extends CanvasLayer
 #   top centre    F1-style start lights, then the random-event timer and the event in play
 #   top right     lap timer (current, best, last)
 #   centre        short pop-ups (lap times, events), WRONG WAY, and the results screen
+#   bottom left   live minimap plotting the track, bridges and all cars
 #   bottom right  power-ups: the selected one, the rest in line, and how many are left
 #   under the lap  fuel, with fuel on: the gauge, and a line for warnings and the pit limiter
 
@@ -49,6 +50,10 @@ var has_pits: bool = false
 var pit_call: bool = false
 var pit_note: String = ""
 var limiter: bool = false
+var minimap_panel: PanelContainer
+var minimap: Minimap
+var minimap_title: Label
+var minimap_mode_badge: Label
 
 # A thin rounded progress bar
 class Bar extends Control:
@@ -148,11 +153,173 @@ class ItemBadge extends Control:
 		var baseline: float = at.y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
 		draw_string(font, Vector2(at.x - text_size.x / 2.0 - 1.0, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
 
+# Live overhead minimap plotting the track (with bridge overpass highlight) and every car
+class Minimap extends Control:
+	var track_pts: PackedVector2Array = PackedVector2Array()
+	var is_closed: bool = true
+	var bridge_flags: PackedByteArray = PackedByteArray()
+	var finish_pt: Vector2 = Vector2.ZERO
+	var has_finish: bool = false
+	var accent: Color = Color(1.0, 0.78, 0.15)
+	var cars: Array = []   # [{pos: Vector2, dir: Vector2, is_player: bool, color: Color, on_bridge: bool}]
+
+	var _min_p: Vector2 = Vector2.ZERO
+	var _max_p: Vector2 = Vector2.ONE
+	var _center_world: Vector2 = Vector2.ZERO
+	var _span: Vector2 = Vector2.ONE
+
+	func setup(pts: PackedVector2Array, closed: bool, bridges: Array, finish_world: Vector3, track_accent: Color) -> void:
+		track_pts = pts
+		is_closed = closed
+		accent = track_accent
+		finish_pt = Vector2(finish_world.x, finish_world.z)
+		has_finish = true
+		bridge_flags.resize(pts.size())
+		bridge_flags.fill(0)
+		var n := pts.size()
+		if n > 0:
+			for br in bridges:
+				var s_t: float = float(br.get("start_t", 0.0))
+				var e_t: float = float(br.get("end_t", 0.0))
+				for i in n:
+					var t: float = float(i) / float(n)
+					if t >= s_t and t <= e_t:
+						bridge_flags[i] = 1
+			_min_p = pts[0]
+			_max_p = pts[0]
+			for p in pts:
+				_min_p.x = minf(_min_p.x, p.x)
+				_min_p.y = minf(_min_p.y, p.y)
+				_max_p.x = maxf(_max_p.x, p.x)
+				_max_p.y = maxf(_max_p.y, p.y)
+			_center_world = (_min_p + _max_p) * 0.5
+			_span = Vector2(maxf(_max_p.x - _min_p.x, 12.0), maxf(_max_p.y - _min_p.y, 12.0))
+		queue_redraw()
+
+	func set_cars(new_cars: Array) -> void:
+		cars = new_cars
+		queue_redraw()
+
+	func _map_point(world_xz: Vector2) -> Vector2:
+		var pad: float = 16.0
+		var avail := Vector2(maxf(size.x - pad * 2.0, 10.0), maxf(size.y - pad * 2.0, 10.0))
+		var sc: float = minf(avail.x / _span.x, avail.y / _span.y)
+		return size * 0.5 + (world_xz - _center_world) * sc
+
+	func _draw() -> void:
+		var n := track_pts.size()
+		if n < 2 or size.x < 10.0 or size.y < 10.0:
+			return
+		var mapped := PackedVector2Array()
+		mapped.resize(n)
+		for i in n:
+			mapped[i] = _map_point(track_pts[i])
+
+		var seg_count := n if is_closed else n - 1
+		var road_w: float = 4.6
+		var casing_w: float = 7.4
+		var road_col := Color(0.76, 0.80, 0.86, 0.92)
+		var bridge_col := accent.lightened(0.22)
+		var has_bridge := false
+		for f in bridge_flags:
+			if f == 1:
+				has_bridge = true
+				break
+
+		# Pass 1: Ground-level road outline & ribbon
+		for i in seg_count:
+			var j := (i + 1) % n
+			if bridge_flags[i] == 1 and bridge_flags[j] == 1:
+				continue
+			draw_line(mapped[i], mapped[j], Color(0.0, 0.0, 0.0, 0.72), casing_w, true)
+		for i in seg_count:
+			var j := (i + 1) % n
+			if bridge_flags[i] == 1 and bridge_flags[j] == 1:
+				continue
+			draw_line(mapped[i], mapped[j], road_col, road_w, true)
+
+		# Pass 2: Bridge overpass spans on top with shadow gap
+		if has_bridge:
+			var drop := Vector2(1.8, 2.2)
+			for i in seg_count:
+				var j := (i + 1) % n
+				if bridge_flags[i] == 0 and bridge_flags[j] == 0:
+					continue
+				draw_line(mapped[i] + drop, mapped[j] + drop, Color(0.0, 0.0, 0.0, 0.78), casing_w + 2.4, true)
+			for i in seg_count:
+				var j := (i + 1) % n
+				if bridge_flags[i] == 0 and bridge_flags[j] == 0:
+					continue
+				draw_line(mapped[i], mapped[j], Color(0.03, 0.04, 0.08, 0.95), casing_w + 1.4, true)
+			for i in seg_count:
+				var j := (i + 1) % n
+				if bridge_flags[i] == 0 and bridge_flags[j] == 0:
+					continue
+				draw_line(mapped[i], mapped[j], bridge_col, road_w + 1.0, true)
+
+		# Start / Finish bar
+		if has_finish:
+			var best_i: int = 0
+			var best_d: float = INF
+			for i in n:
+				var d := track_pts[i].distance_squared_to(finish_pt)
+				if d < best_d:
+					best_d = d
+					best_i = i
+			var sf_p := mapped[best_i]
+			var sf_next := mapped[(best_i + 1) % n]
+			var sf_dir := (sf_next - sf_p).normalized()
+			if sf_dir.length_squared() < 0.01:
+				sf_dir = Vector2.UP
+			var sf_perp := Vector2(-sf_dir.y, sf_dir.x)
+			draw_line(sf_p - sf_perp * 6.5, sf_p + sf_perp * 6.5, Color(0.02, 0.02, 0.05), 4.6, true)
+			draw_line(sf_p - sf_perp * 6.5, sf_p + sf_perp * 6.5, Color.WHITE, 2.4, true)
+
+		# Plot rival cars first, then player car on top so the player arrow is always clear
+		for pass_idx in 2:
+			var want_player := pass_idx == 1
+			for entry in cars:
+				var is_p: bool = bool(entry.get("is_player", false))
+				if is_p != want_player:
+					continue
+				var pos: Vector2 = _map_point(entry["pos"])
+				var dir: Vector2 = entry.get("dir", Vector2.UP)
+				if dir.length_squared() < 0.001:
+					dir = Vector2.UP
+				else:
+					dir = dir.normalized()
+				var on_bridge: bool = bool(entry.get("on_bridge", false))
+				if is_p:
+					# High-visibility directional chevron for the player
+					var perp := Vector2(-dir.y, dir.x)
+					var tip := pos + dir * 9.0
+					var tail_l := pos - dir * 6.0 + perp * 6.2
+					var tail_r := pos - dir * 6.0 - perp * 6.2
+					var notch := pos - dir * 2.8
+					if on_bridge:
+						var sh := Vector2(2.2, 2.8)
+						draw_colored_polygon(PackedVector2Array([tip + sh, tail_l + sh, notch + sh, tail_r + sh]), Color(0, 0, 0, 0.55))
+					draw_circle(pos, 8.8, Color(0.03, 0.04, 0.07, 0.72))
+					draw_colored_polygon(PackedVector2Array([tip, tail_l, notch, tail_r]), UIStyle.YELLOW)
+					draw_polyline(PackedVector2Array([tip, tail_l, notch, tail_r, tip]), Color(0.04, 0.05, 0.08), 1.6, true)
+				else:
+					# Rival car dot with crisp border and heading tick
+					var col: Color = entry.get("color", UIStyle.SKY)
+					if col.get_luminance() > 0.78:
+						col = UIStyle.SKY
+					if on_bridge:
+						draw_circle(pos + Vector2(2.0, 2.4), 6.2, Color(0, 0, 0, 0.55))
+					draw_circle(pos, 6.4, Color(0.03, 0.04, 0.07, 0.92))
+					draw_circle(pos, 4.6, col)
+					draw_arc(pos, 4.8, 0.0, TAU, 24, Color.WHITE, 1.3, true)
+					draw_line(pos + dir * 2.0, pos + dir * 7.0, Color.WHITE, 1.8, true)
+
 func _ready() -> void:
 	build_position()
 	build_gantry()
 	build_timer()
 	build_toast()
+	build_minimap()
 	build_item_panel()
 	build_event_panel()
 	build_wrong_way()
@@ -377,6 +544,52 @@ func show_toast(title: String, sub: String = "", colour: Color = Color.WHITE) ->
 	toast_tween.tween_property(toast, "modulate:a", 0.0, 0.5)
 
 # Power-ups, bottom right
+
+func build_minimap() -> void:
+	minimap_panel = PanelContainer.new()
+	minimap_panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 14, 10, Color(1, 1, 1, 0.14), 1))
+	minimap_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	minimap_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	minimap_panel.offset_left = 24
+	minimap_panel.offset_bottom = -20
+	minimap_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(minimap_panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 4)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap_panel.add_child(col)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(hdr)
+
+	minimap_title = UIStyle.label("MAP", 12, true, Color.WHITE)
+	minimap_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	minimap_title.clip_text = true
+	minimap_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr.add_child(minimap_title)
+
+	var is_arcade := RaceSettings.is_arcade()
+	minimap_mode_badge = UIStyle.label("ARCADE" if is_arcade else "RACE", 11, true, UIStyle.YELLOW if is_arcade else UIStyle.SKY)
+	minimap_mode_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr.add_child(minimap_mode_badge)
+
+	minimap = Minimap.new()
+	minimap.custom_minimum_size = Vector2(196, 148)
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(minimap)
+
+func setup_minimap(track_name: String, pts: PackedVector2Array, closed: bool, bridges: Array, finish_world: Vector3, track_accent: Color) -> void:
+	if minimap == null:
+		return
+	minimap_title.text = track_name
+	minimap.setup(pts, closed, bridges, finish_world, track_accent)
+
+func set_minimap_cars(car_markers: Array) -> void:
+	if minimap != null:
+		minimap.set_cars(car_markers)
 
 func build_item_panel() -> void:
 	item_badge = ItemBadge.new()

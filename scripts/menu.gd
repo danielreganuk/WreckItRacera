@@ -27,6 +27,12 @@ var world: Node3D
 var best_badge: PanelContainer
 var best_time: Label
 var lap_buttons: Dictionary = {}   # lap count -> Button
+var mode_blurb: Label
+var mode_buttons: Dictionary = {}
+var arcade_only_blocks: Array[Control] = []
+var arcade_only_buttons: Array[Button] = []
+var arcade_note: Label
+var powerup_control_items: Array[Control] = []
 
 func _ready() -> void:
 	RaceSettings.back_scene = RaceSettings.MENU_SCENE
@@ -82,9 +88,9 @@ func build_ui() -> void:
 
 	var margin := MarginContainer.new()
 	margin.anchor_bottom = 1.0
-	margin.add_theme_constant_override("margin_left", 72)
-	margin.add_theme_constant_override("margin_top", 26)
-	margin.add_theme_constant_override("margin_bottom", 22)
+	margin.add_theme_constant_override("margin_left", 64)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 14)
 	menu_layer_root.add_child(margin)
 	content = margin
 
@@ -96,17 +102,17 @@ func build_ui() -> void:
 	var tag_font := FontVariation.new()
 	tag_font.base_font = UIStyle.body_font()
 	tag_font.spacing_glyph = 4
-	var tag := UIStyle.label("RALLY  ·  GRAPPLE  ·  WRECK", 15, false, UIStyle.YELLOW)
+	var tag := UIStyle.label("RALLY  ·  GRAPPLE  ·  WRECK", 14, false, UIStyle.YELLOW)
 	tag.add_theme_font_override("font", tag_font)
 	column.add_child(tag)
 	var title := VBoxContainer.new()
-	title.add_theme_constant_override("separation", -30)
+	title.add_theme_constant_override("separation", -24)
 	title.add_child(title_line("WRECK IT", Color.WHITE))
 	title.add_child(title_line("RACERS", UIStyle.YELLOW))
 	column.add_child(title)
-	column.add_child(spacer(8))
-	column.add_child(UIStyle.stripes(388, 6, 4))
-	column.add_child(spacer(16))
+	column.add_child(spacer(6))
+	column.add_child(UIStyle.stripes(388, 5, 3))
+	column.add_child(spacer(10))
 
 	# Track: opens the full-screen track selector with live 3D preview & overhead track map
 	column.add_child(section_label("TRACK"))
@@ -114,12 +120,12 @@ func build_ui() -> void:
 	select_track_button.pressed.connect(open_track_select)
 	column.add_child(select_track_button)
 	update_track_button()
-	track_blurb = UIStyle.label(blurb_for(RaceSettings.track), 14, false, UIStyle.MUTED)
+	track_blurb = UIStyle.label(blurb_for(RaceSettings.track), 13, false, UIStyle.MUTED)
 	track_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	track_blurb.custom_minimum_size.x = 468
-	column.add_child(spacer(6))
+	column.add_child(spacer(4))
 	column.add_child(track_blurb)
-	column.add_child(spacer(10))
+	column.add_child(spacer(8))
 
 	# Difficulty
 	column.add_child(section_label("DIFFICULTY"))
@@ -131,7 +137,7 @@ func build_ui() -> void:
 		button.button_pressed = i == RaceSettings.difficulty
 		button.pressed.connect(func(): RaceSettings.difficulty = i as RaceSettings.Difficulty)
 		difficulty_row.add_child(button)
-	column.add_child(spacer(8))
+	column.add_child(spacer(6))
 
 	# Laps
 	column.add_child(section_label("LAPS"))
@@ -147,7 +153,7 @@ func build_ui() -> void:
 		lap_row.add_child(button)
 		lap_buttons[laps] = button
 	update_lap_buttons()
-	column.add_child(spacer(8))
+	column.add_child(spacer(6))
 
 	# Car: opens the full-screen 3D showroom with arrow browsing and clickable previews
 	column.add_child(section_label("CAR"))
@@ -155,7 +161,7 @@ func build_ui() -> void:
 	select_car_button.pressed.connect(open_car_select)
 	column.add_child(select_car_button)
 	update_car_button()
-	column.add_child(spacer(14))
+	column.add_child(spacer(10))
 
 	# Actions: race, with quit alongside
 	var actions := HBoxContainer.new()
@@ -163,20 +169,20 @@ func build_ui() -> void:
 	column.add_child(actions)
 	start_button = Button.new()
 	start_button.text = "START RACE"
-	start_button.custom_minimum_size = Vector2(280, 64)
-	UIStyle.style_button(start_button, true, 28)
+	start_button.custom_minimum_size = Vector2(260, 54)
+	UIStyle.style_button(start_button, true, 26)
 	start_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.track_scene()))
 	actions.add_child(start_button)
 	var builder_button := Button.new()
 	builder_button.text = "TRACK BUILDER"
-	builder_button.custom_minimum_size = Vector2(190, 64)
-	UIStyle.style_button(builder_button, false, 20)
+	builder_button.custom_minimum_size = Vector2(180, 54)
+	UIStyle.style_button(builder_button, false, 19)
 	builder_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.BUILDER_SCENE))
 	actions.add_child(builder_button)
 	var quit_button := Button.new()
 	quit_button.text = "QUIT"
-	quit_button.custom_minimum_size = Vector2(100, 64)
-	UIStyle.style_button(quit_button, false, 20)
+	quit_button.custom_minimum_size = Vector2(92, 54)
+	UIStyle.style_button(quit_button, false, 19)
 	quit_button.pressed.connect(func(): get_tree().quit())
 	actions.add_child(quit_button)
 
@@ -219,6 +225,9 @@ func build_ui() -> void:
 		item.add_child(key)
 		item.add_child(UIStyle.label(pair[1], 13, false, UIStyle.MUTED))
 		controls.add_child(item)
+		if pair[0] == "E" or pair[0] == "Q":
+			powerup_control_items.append(item)
+	update_mode_ui()
 
 	# Track selector overlay (opened by clicking SELECT TRACK)
 	track_select = TrackSelect.new()
@@ -239,8 +248,8 @@ func build_ui() -> void:
 	tween.tween_property(margin, "modulate:a", 1.0, 0.6)
 	tween.tween_property(margin, "position:x", 0.0, 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-# Race rules, in a panel on the right: power-ups on or off, fuel on or off, and how often random
-# events are drawn (or never)
+# Game mode & race rules, in a panel on the right: choose ARCADE MODE (slot machine, power-ups &
+# random events) or RACE MODE (pure serious racing), plus fuel & rule toggles.
 func build_rules(parent: Node) -> void:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 12, 18))
@@ -252,11 +261,26 @@ func build_rules(parent: Node) -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 0)
 	panel.add_child(column)
-	column.add_child(UIStyle.label("RULES", 26, true, UIStyle.YELLOW))
-	column.add_child(spacer(6))
 
-	column.add_child(section_label("POWER-UPS"))
-	column.add_child(on_off_row(RaceSettings.power_ups, func(on: bool): RaceSettings.power_ups = on))
+	column.add_child(UIStyle.label("GAME MODE", 26, true, UIStyle.YELLOW))
+	column.add_child(spacer(6))
+	var mode_row := segment_row()
+	column.add_child(mode_row)
+	var mode_group := ButtonGroup.new()
+	for pair in [[RaceSettings.Mode.ARCADE, "ARCADE MODE"], [RaceSettings.Mode.RACE, "RACE MODE"]]:
+		var btn := segment_button(pair[1], 198, mode_group)
+		btn.add_theme_font_size_override("font_size", 17)
+		btn.button_pressed = RaceSettings.mode == pair[0]
+		btn.pressed.connect(set_mode.bind(pair[0]))
+		mode_row.add_child(btn)
+		mode_buttons[pair[0]] = btn
+	column.add_child(spacer(6))
+	mode_blurb = UIStyle.label("", 13, false, UIStyle.MUTED)
+	mode_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mode_blurb.custom_minimum_size.x = 404
+	column.add_child(mode_blurb)
+	column.add_child(spacer(10))
+	column.add_child(UIStyle.stripes(404, 3, 2))
 	column.add_child(spacer(10))
 
 	column.add_child(section_label("FUEL & PIT STOPS"))
@@ -265,19 +289,69 @@ func build_rules(parent: Node) -> void:
 	column.add_child(UIStyle.label("Pit lane where a track has one, fuel cans elsewhere.", 13, false, UIStyle.MUTED))
 	column.add_child(spacer(10))
 
-	column.add_child(section_label("RANDOM EVENTS"))
+	var pu_block := VBoxContainer.new()
+	pu_block.add_theme_constant_override("separation", 0)
+	pu_block.add_child(section_label("POWER-UPS & SLOT MACHINE"))
+	var pu_row := on_off_row(RaceSettings.power_ups, func(on: bool): RaceSettings.power_ups = on)
+	for child in pu_row.get_children():
+		if child is Button:
+			_style_disabled_segment(child as Button)
+			arcade_only_buttons.append(child as Button)
+	pu_block.add_child(pu_row)
+	column.add_child(pu_block)
+	arcade_only_blocks.append(pu_block)
+	column.add_child(spacer(10))
+
+	var ev_block := VBoxContainer.new()
+	ev_block.add_theme_constant_override("separation", 0)
+	ev_block.add_child(section_label("RANDOM EVENTS"))
 	var events_row := segment_row()
-	column.add_child(events_row)
+	ev_block.add_child(events_row)
 	var events_group := ButtonGroup.new()
 	for i in RaceSettings.EVENT_RATES.size():
-		var button := segment_button(RaceSettings.EVENT_RATES[i]["name"], 78, events_group)
-		button.add_theme_font_size_override("font_size", 16)
+		var button := segment_button(RaceSettings.EVENT_RATES[i]["name"], 74, events_group)
+		button.add_theme_font_size_override("font_size", 15)
 		button.button_pressed = i == RaceSettings.event_rate
 		button.pressed.connect(func(): RaceSettings.event_rate = i)
+		_style_disabled_segment(button)
 		events_row.add_child(button)
+		arcade_only_buttons.append(button)
+	column.add_child(ev_block)
+	arcade_only_blocks.append(ev_block)
+
+	column.add_child(spacer(6))
+	arcade_note = UIStyle.label("Power-ups, slot machine & events are disabled in Race Mode.", 12, true, UIStyle.SKY)
+	column.add_child(arcade_note)
 
 	panel.modulate.a = 0.0
 	create_tween().tween_property(panel, "modulate:a", 1.0, 0.6).set_delay(0.15)
+
+func _style_disabled_segment(button: Button) -> void:
+	button.add_theme_stylebox_override("disabled", UIStyle.box(Color(1, 1, 1, 0.03), 8, 10, Color(1, 1, 1, 0.08), 2))
+	button.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.25))
+
+func set_mode(new_mode: RaceSettings.Mode) -> void:
+	RaceSettings.mode = new_mode
+	update_mode_ui()
+
+func update_mode_ui() -> void:
+	var arcade := RaceSettings.is_arcade()
+	for m in mode_buttons:
+		(mode_buttons[m] as Button).set_pressed_no_signal(RaceSettings.mode == m)
+	if mode_blurb != null:
+		mode_blurb.text = (
+			"Arcade chaos: slot machine loadout, power-ups & wild random events."
+			if arcade else
+			"Serious racing: clean starts, sharper AI, no power-ups or random events."
+		)
+	for block in arcade_only_blocks:
+		block.modulate.a = 1.0 if arcade else 0.45
+	for btn in arcade_only_buttons:
+		btn.disabled = not arcade
+	if arcade_note != null:
+		arcade_note.visible = not arcade
+	for item in powerup_control_items:
+		item.visible = arcade
 
 func on_off_row(on: bool, changed: Callable) -> HBoxContainer:
 	var row := segment_row()
@@ -302,12 +376,17 @@ func set_track(index: int) -> void:
 
 func open_track_select() -> void:
 	menu_layer_root.visible = false
+	if world != null:
+		world.process_mode = Node.PROCESS_MODE_DISABLED
+	TrackMaterials.set_occlusion_enabled(false)
 	track_select.open_panel(RaceSettings.track)
 
 func close_track_select() -> void:
 	menu_layer_root.visible = true
 	if _bg_track_index != RaceSettings.track:
 		build_background()
+	elif world != null:
+		world.process_mode = Node.PROCESS_MODE_INHERIT
 	select_track_button.grab_focus()
 
 func build_track_button() -> Button:
@@ -492,7 +571,7 @@ func update_best_badge() -> void:
 	best_time.text = RaceSettings.format_time(best_lap)
 
 func title_line(text: String, colour: Color) -> Label:
-	var line := UIStyle.label(text, 84, true, colour)
+	var line := UIStyle.label(text, 74, true, colour)
 	line.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
 	line.add_theme_constant_override("shadow_offset_x", 5)
 	line.add_theme_constant_override("shadow_offset_y", 5)
