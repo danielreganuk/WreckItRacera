@@ -1,0 +1,209 @@
+extends Node3D
+
+# Runs a race: applies the AI difficulty, holds the cars on the grid until the F1-style start lights
+# go out, counts laps against the lap limit chosen in the menu, times the player's laps, tracks
+# race positions and shows the results when the player finishes.
+# Press Escape during a race to go back to the menu.
+
+const LIGHT_INTERVAL: float = 0.9          # a new pair of lights every this many seconds
+const LIGHTS_OUT_DELAY := Vector2(0.5, 1.6) # random hold with all five lit, like F1
+const FINISH_LINE := Vector3(3.746, 0, 3.746)   # under the start arch
+
+@onready var ai_vehicle: Vehicle = $AIVehicle
+@onready var player: Vehicle = $Vehicle
+
+var hud
+var beep_player: AudioStreamPlayer
+var beep_light: AudioStreamWAV
+var beep_go: AudioStreamWAV
+
+var start_time: float = 0.0
+var lights_lit: int = 0
+var lights_out_at: float = 0.0
+var racing: bool = false
+
+# Race progress along the AI's waypoint loop, in segments from the finish line.
+# A lap is the waypoint count, so a car has finished lap k once its progress reaches k * count.
+var track: PackedVector3Array
+var finish_s: float = 0.0
+var progress: Dictionary = {}    # Vehicle -> segments travelled
+var last_s: Dictionary = {}
+var laps_done: Dictionary = {}   # Vehicle -> completed laps
+
+# Player timing, from lights out
+var lap_limit: int = 3
+var race_time: float = 0.0
+var lap_start: float = 0.0
+var best_lap: float = 0.0
+var last_lap: float = 0.0
+var finish_order: Array[Vehicle] = []
+var player_finished: bool = false
+
+func _ready() -> void:
+	var settings := RaceSettings.ai_settings()
+	ai_vehicle.ai_max_throttle = settings["max_throttle"]
+	ai_vehicle.ai_steer_gain = settings["steer_gain"]
+	ai_vehicle.ai_corner_caution = settings["corner_caution"]
+	ai_vehicle.ai_aim_error = settings["aim_error"]
+	lap_limit = RaceSettings.laps
+
+	hud = preload("res://scripts/race-hud.gd").new()
+	add_child(hud)
+	hud.restart_pressed.connect(func(): get_tree().reload_current_scene())
+	hud.menu_pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/menu.tscn"))
+
+	beep_player = AudioStreamPlayer.new()
+	add_child(beep_player)
+	beep_light = make_beep(620.0, 0.18)
+	beep_go = make_beep(1240.0, 0.45)
+
+	track = ai_vehicle.waypoints
+	finish_s = path_param(FINISH_LINE)
+	for car in vehicles():
+		car.controls_locked = true
+		var s := path_param(car.sphere.global_position)
+		last_s[car] = s
+		progress[car] = wrapf(s - finish_s, -track.size() / 2.0, track.size() / 2.0)
+		laps_done[car] = 0
+
+	lights_out_at = LIGHT_INTERVAL * 5 + randf_range(LIGHTS_OUT_DELAY.x, LIGHTS_OUT_DELAY.y)
+	update_hud()
+
+func vehicles() -> Array[Vehicle]:
+	var list: Array[Vehicle] = []
+	for node in get_tree().get_nodes_in_group("vehicles"):
+		if node is Vehicle:
+			list.append(node)
+	return list
+
+func _process(delta: float) -> void:
+	if not racing:
+		run_start_lights(delta)
+	elif not player_finished:
+		race_time += delta
+	update_progress()
+	update_hud()
+
+# Start lights: one pair every LIGHT_INTERVAL, then all go out after a random hold and the race starts
+
+func run_start_lights(delta: float) -> void:
+	start_time += delta
+	var lit: int = clampi(int(start_time / LIGHT_INTERVAL), 0, 5)
+	if lit != lights_lit:
+		lights_lit = lit
+		hud.set_lights(lit)
+		play_beep(beep_light)
+	if start_time >= lights_out_at:
+		racing = true
+		hud.set_lights(0)
+		hud.hide_gantry()
+		play_beep(beep_go)
+		for car in vehicles():
+			car.controls_locked = false
+
+# Positions and laps
+
+# Nearest point on the closed waypoint loop, as segment index plus fraction along it
+func path_param(pos: Vector3) -> float:
+	var best_d: float = INF
+	var best_s: float = 0.0
+	var n: int = track.size()
+	for i in n:
+		var a: Vector3 = track[i]
+		var ab: Vector3 = track[(i + 1) % n] - a
+		var ap: Vector3 = pos - a
+		ab.y = 0.0
+		ap.y = 0.0
+		var t: float = clampf(ap.dot(ab) / ab.length_squared(), 0.0, 1.0)
+		var d: float = (ap - ab * t).length_squared()
+		if d < best_d:
+			best_d = d
+			best_s = i + t
+	return best_s
+
+func update_progress() -> void:
+	if track.size() < 2:
+		return
+	var n: int = track.size()
+	for car in vehicles():
+		var s := path_param(car.sphere.global_position)
+		progress[car] += wrapf(s - last_s[car], -n / 2.0, n / 2.0)
+		last_s[car] = s
+		# A lap counts once, the first time the car gets past the line going forwards
+		var done: int = int(floor(progress[car] / n))
+		if racing and done > laps_done[car]:
+			laps_done[car] = done
+			on_lap_completed(car, done)
+
+func on_lap_completed(car: Vehicle, done: int) -> void:
+	if done >= lap_limit and not finish_order.has(car):
+		finish_order.append(car)
+	if car != player or player_finished:
+		return
+
+	var lap_time: float = race_time - lap_start
+	lap_start = race_time
+	last_lap = lap_time
+	var is_best: bool = best_lap == 0.0 or lap_time < best_lap
+	if is_best:
+		best_lap = lap_time
+
+	if done >= lap_limit:
+		finish_race()
+	elif done == lap_limit - 1:
+		hud.show_toast("FINAL LAP", RaceSettings.format_time(lap_time))
+	else:
+		hud.show_toast("LAP %d" % (done + 1), RaceSettings.format_time(lap_time) + ("  BEST" if is_best and done > 1 else ""))
+
+func finish_race() -> void:
+	player_finished = true
+	player.controls_locked = true
+	var new_record: bool = RaceSettings.best_lap == 0.0 or best_lap < RaceSettings.best_lap
+	if new_record:
+		RaceSettings.best_lap = best_lap
+	var place: int = finish_order.find(player) + 1
+	hud.show_toast("FINISH", "")
+	get_tree().create_timer(1.2).timeout.connect(func():
+		hud.show_results(place, progress.size(), race_time, best_lap, new_record))
+
+func place_of(car: Vehicle) -> int:
+	if finish_order.has(car):
+		return finish_order.find(car) + 1
+	var place: int = 1 + finish_order.size()
+	for other in progress.keys():
+		if other != car and not finish_order.has(other) and progress[other] > progress[car]:
+			place += 1
+	return place
+
+func update_hud() -> void:
+	hud.set_place(place_of(player), progress.size())
+	hud.set_lap(clampi(laps_done[player] + 1, 1, lap_limit), lap_limit)
+	var current: float = race_time - lap_start if racing and not player_finished else (last_lap if player_finished else 0.0)
+	hud.set_times(current, best_lap, last_lap)
+	hud.set_hooks(player.hook_charges, Vehicle.HOOK_CHARGES, player.can_fire_hook())
+
+# A short sine beep with a soft attack and release
+
+func make_beep(freq: float, length: float) -> AudioStreamWAV:
+	var rate: int = 44100
+	var count: int = int(rate * length)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var t: float = float(i) / rate
+		var envelope: float = minf(1.0, minf(t / 0.005, (length - t) / 0.04))
+		data.encode_s16(i * 2, int(sin(TAU * freq * t) * envelope * 0.3 * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func play_beep(stream: AudioStreamWAV) -> void:
+	beep_player.stream = stream
+	beep_player.play()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_tree().change_scene_to_file("res://scenes/menu.tscn")

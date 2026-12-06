@@ -1,11 +1,12 @@
 [gd_scene format=3 uid="uid://badoy1c127yhf"]
 
 [ext_resource type="Script" uid="uid://bqite16pastgo" path="res://scripts/vehicle.gd" id="1_e2g1l"]
-[ext_resource type="PackedScene" uid="uid://bynb5jk1d478y" path="res://models/vehicle-truck-yellow.glb" id="2_vuxys"]
+[ext_resource type="PackedScene" path="res://models/vehicle-rally.glb" id="2_vuxys"]
 [ext_resource type="Texture2D" uid="uid://c026qrhqxgw3n" path="res://sprites/smoke.png" id="3_p2hth"]
 [ext_resource type="AudioStream" uid="uid://2in1jtv5bh0y" path="res://audio/skid.ogg" id="4_mcce1"]
 [ext_resource type="AudioStream" uid="uid://j6x2is8pyt8y" path="res://audio/engine.ogg" id="5_kcati"]
 [ext_resource type="AudioStream" uid="uid://io4pmr3lo1dy" path="res://audio/impact.ogg" id="6_v3p7b"]
+[ext_resource type="PackedScene" path="res://scenes/rally-kit.tscn" id="7_rally"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tfk12"]
 transparency = 1
@@ -46,7 +47,7 @@ damping_max = 1.0
 scale_min = 0.25
 scale_max = 0.5
 scale_curve = SubResource("CurveTexture_5pp1o")
-color = Color(0.3696, 0.3738, 0.42, 1)
+color = Color(0.66, 0.55, 0.4, 1)
 alpha_curve = SubResource("CurveTexture_mya1o")
 
 [sub_resource type="QuadMesh" id="QuadMesh_68fxn"]
@@ -69,9 +70,13 @@ debug_shape_custom_color = Color(0.898039, 0, 0, 1)
 [node name="Container" type="Node3D" parent="." unique_id=546976745]
 
 [node name="Model" parent="Container" unique_id=2133669704 instance=ExtResource("2_vuxys")]
+scale = Vector3(0.72, 0.72, 0.72)
+
+[node name="RallyKit" parent="Container" instance=ExtResource("7_rally")]
+scale = Vector3(0.72, 0.72, 0.72)
 
 [node name="TrailLeft" type="GPUParticles3D" parent="Container" unique_id=1350774766]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 0.05, -0.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.55, 0.04, -0.66)
 material_override = SubResource("StandardMaterial3D_tfk12")
 cast_shadow = 0
 amount = 32
@@ -81,7 +86,7 @@ process_material = SubResource("ParticleProcessMaterial_xgt35")
 draw_pass_1 = SubResource("QuadMesh_68fxn")
 
 [node name="TrailRight" type="GPUParticles3D" parent="Container" unique_id=1271178057]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.25, 0.05, -0.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.55, 0.04, -0.66)
 material_override = SubResource("StandardMaterial3D_tfk12")
 cast_shadow = 0
 amount = 32
@@ -104,6 +109,7 @@ stream = ExtResource("6_v3p7b")
 [node name="Sphere" type="RigidBody3D" parent="." unique_id=1368519146]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
 collision_layer = 8
+collision_mask = 1
 mass = 1000.0
 physics_material_override = SubResource("PhysicsMaterial_eyo0u")
 gravity_scale = 1.5
