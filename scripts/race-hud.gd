@@ -5,7 +5,7 @@ extends CanvasLayer
 #   top centre    F1-style start lights, then the random-event timer and the event in play
 #   top right     lap timer (current, best, last)
 #   centre        short pop-ups (lap times, events), WRONG WAY, and the results screen
-#   bottom right  grappling hook charges, greyed out when none are left
+#   bottom right  power-ups: the selected one, the rest in line, and how many are left
 
 signal restart_pressed
 signal menu_pressed
@@ -26,7 +26,8 @@ var toast: VBoxContainer
 var toast_title: Label
 var toast_sub: Label
 var toast_tween: Tween
-var hook_badge: HookBadge
+var item_badge: ItemBadge
+var gantry_holder: CenterContainer
 var event_holder: CenterContainer
 var event_count: Label
 var event_count_bar: Bar
@@ -58,61 +59,92 @@ class Bar extends Control:
 		if w > 1.0:
 			draw_style_box(UIStyle.box(color, int(r), 0), Rect2(Vector2.ZERO, Vector2(maxf(w, size.y), size.y)))
 
-# Grappling hook: a round button with the claw in it, and the charges left in a small circle on its
-# top-right edge. Grey when out of charges, the claw dimmed while it recharges.
-class HookBadge extends Control:
+# Power-ups: the selected one in a big round button with its name above, the ones after it in line
+# as small buttons to its left, and how many are left in a small circle on the big button's edge.
+# The icon dims while the power-up can't be used, and it all goes grey when none are left.
+class ItemBadge extends Control:
 	const RADIUS: float = 44.0
+	const SMALL_RADIUS: float = 24.0
 	const COUNT_RADIUS: float = 17.0
-	const YELLOW := Color(1.0, 0.78, 0.15)
 	const GREY := Color(0.42, 0.42, 0.45)
 	const INK := Color(0.04, 0.05, 0.07)
-	var charges: int = 3
-	var can_fire: bool = true
+	const BACK := Color(0.04, 0.05, 0.08, 0.78)
+	var items: Array[int] = []
+	var index: int = 0
+	var can_use: bool = true
+	var pop: float = 0.0   # a bounce when the selection changes
 
-	func set_state(new_charges: int, new_can_fire: bool) -> void:
-		if new_charges != charges or new_can_fire != can_fire:
-			charges = new_charges
-			can_fire = new_can_fire
+	func set_state(new_items: Array[int], new_index: int, new_can_use: bool) -> void:
+		var changed_pick: bool = new_items.size() != items.size() or new_index != index
+		if changed_pick or new_can_use != can_use or new_items != items:
+			if changed_pick:
+				pop = 1.0
+			items = new_items.duplicate()
+			index = new_index
+			can_use = new_can_use
+			queue_redraw()
+
+	func _process(delta: float) -> void:
+		if pop > 0.0:
+			pop = move_toward(pop, 0.0, delta * 4.0)
 			queue_redraw()
 
 	func _draw() -> void:
-		var empty: bool = charges <= 0
-		var accent: Color = GREY if empty else YELLOW
-		var c := Vector2(RADIUS + 4.0, size.y - RADIUS - 4.0)
+		var empty: bool = items.is_empty()
+		var kind: int = -1 if empty else items[index]
+		var accent: Color = GREY if empty else PowerUps.color(kind)
+		var c := Vector2(size.x - RADIUS - 4.0, size.y - RADIUS - 4.0)
+		var radius: float = RADIUS + sin(pop * PI) * 6.0
+		var font: Font = UIStyle.display_font()
 
-		# The button
-		draw_circle(c, RADIUS, Color(0.04, 0.05, 0.08, 0.78))
-		draw_arc(c, RADIUS - 1.5, 0.0, TAU, 64, accent, 3.0, true)
+		# Next in line, nearest first
+		for i in range(1, mini(items.size(), 4)):
+			var next_kind: int = items[(index + i) % items.size()]
+			var p := Vector2(c.x - RADIUS - 14.0 - SMALL_RADIUS - (i - 1) * (SMALL_RADIUS * 2.0 + 8.0), size.y - SMALL_RADIUS - 6.0)
+			draw_circle(p, SMALL_RADIUS, BACK)
+			draw_arc(p, SMALL_RADIUS - 1.0, 0.0, TAU, 40, Color(PowerUps.color(next_kind), 0.55), 2.0, true)
+			PowerUps.draw_icon(self, next_kind, p, SMALL_RADIUS * 0.62, 0.7)
+		if items.size() > 1:
+			draw_key(font, "Q", Vector2(c.x - RADIUS - 14.0 - SMALL_RADIUS, size.y - SMALL_RADIUS * 2.0 - 22.0))
 
-		# The claw: hub at the bottom, three prongs reaching up
-		var claw: Color = accent
-		claw.a = 1.0 if can_fire or empty else 0.4
-		var dark := Color(0.1, 0.1, 0.12, claw.a)
-		var o: Vector2 = c + Vector2(0, -3)
-		draw_line(o + Vector2(0, 14), o + Vector2(0, 27), dark, 4.0, true)
-		draw_polyline(PackedVector2Array([o + Vector2(0, 8), o + Vector2(0, -20)]), claw, 5.0, true)
-		draw_polyline(PackedVector2Array([o + Vector2(-4, 8), o + Vector2(-15, -10), o + Vector2(-8, -21)]), claw, 5.0, true)
-		draw_polyline(PackedVector2Array([o + Vector2(4, 8), o + Vector2(15, -10), o + Vector2(8, -21)]), claw, 5.0, true)
-		draw_circle(o + Vector2(0, 10), 8.0, dark)
-		draw_circle(o + Vector2(0, 10), 4.5, claw)
+		# The selected one
+		draw_circle(c, radius, BACK)
+		draw_arc(c, radius - 1.5, 0.0, TAU, 64, accent, 3.0, true)
+		if empty:
+			draw_line(c + Vector2(-14, 0), c + Vector2(14, 0), GREY, 4.0, true)
+		else:
+			PowerUps.draw_icon(self, kind, c, radius * 0.64, 1.0 if can_use else 0.4)
+		draw_key(font, "E", c + Vector2.from_angle(PI * 0.75) * radius)
 
-		# The count, in its own circle sitting on the edge
-		var b: Vector2 = c + Vector2.from_angle(-PI / 4.0) * RADIUS
+		# Name above it
+		var title: String = "NO POWER-UPS" if empty else PowerUps.item_name(kind)
+		var title_size: int = 20
+		var width: float = font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+		var at := Vector2(minf(c.x - width / 2.0, size.x - width - 4.0), c.y - RADIUS - 14.0)
+		draw_string_outline(font, at, title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size, 8, Color(0, 0, 0, 0.85))
+		draw_string(font, at, title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size, accent)
+
+		# How many are left, in its own circle sitting on the edge
+		var b: Vector2 = c + Vector2.from_angle(-PI / 4.0) * radius
 		draw_circle(b, COUNT_RADIUS + 3.0, INK)
 		draw_circle(b, COUNT_RADIUS, accent)
-		var font: Font = UIStyle.display_font()
-		var font_size: int = 22
-		var text: String = str(charges)
+		draw_centred(font, str(items.size()), b, 22, INK)
+
+	func draw_key(font: Font, key: String, at: Vector2) -> void:
+		draw_style_box(UIStyle.box(Color(0.12, 0.13, 0.16, 0.95), 5, 0, Color(1, 1, 1, 0.35), 1), Rect2(at - Vector2(11, 11), Vector2(22, 22)))
+		draw_centred(font, key, at, 14, Color.WHITE)
+
+	func draw_centred(font: Font, text: String, at: Vector2, font_size: int, colour: Color) -> void:
 		var text_size: Vector2 = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
-		var baseline: float = b.y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
-		draw_string(font, Vector2(b.x - text_size.x / 2.0 - 1.0, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, INK)
+		var baseline: float = at.y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
+		draw_string(font, Vector2(at.x - text_size.x / 2.0 - 1.0, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
 
 func _ready() -> void:
 	build_position()
 	build_gantry()
 	build_timer()
 	build_toast()
-	build_hook_panel()
+	build_item_panel()
 	build_event_panel()
 	build_wrong_way()
 
@@ -154,13 +186,13 @@ static func ordinal(n: int) -> String:
 # Start lights: five pods of two lights on a black gantry
 
 func build_gantry() -> void:
-	var holder := CenterContainer.new()
-	holder.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	holder.offset_top = 24
-	add_child(holder)
+	gantry_holder = CenterContainer.new()
+	gantry_holder.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	gantry_holder.offset_top = 24
+	add_child(gantry_holder)
 	gantry = PanelContainer.new()
 	gantry.add_theme_stylebox_override("panel", UIStyle.box(Color(0.05, 0.05, 0.06, 0.95), 16, 14))
-	holder.add_child(gantry)
+	gantry_holder.add_child(gantry)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
 	gantry.add_child(row)
@@ -187,6 +219,13 @@ func set_lights(count: int) -> void:
 			bulb_box.shadow_color = Color(1.0, 0.1, 0.05, 0.6)
 			bulb_box.shadow_size = 12
 		lights[i].add_theme_stylebox_override("panel", bulb_box)
+
+# Hidden while the slot machine is up, then faded in for the start lights
+func show_gantry(shown: bool) -> void:
+	gantry_holder.visible = shown
+	if shown:
+		gantry_holder.modulate.a = 0.0
+		create_tween().tween_property(gantry_holder, "modulate:a", 1.0, 0.3)
 
 func hide_gantry() -> void:
 	var tween := create_tween()
@@ -255,22 +294,30 @@ func show_toast(title: String, sub: String = "", colour: Color = Color.WHITE) ->
 	toast_tween.tween_interval(1.6)
 	toast_tween.tween_property(toast, "modulate:a", 0.0, 0.5)
 
-# Grappling hook charges, bottom right
+# Power-ups, bottom right
 
-func build_hook_panel() -> void:
-	hook_badge = HookBadge.new()
-	hook_badge.custom_minimum_size = Vector2(110, 110)
-	hook_badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	hook_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	hook_badge.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	hook_badge.offset_right = -24
-	hook_badge.offset_bottom = -20
-	hook_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(hook_badge)
+func build_item_panel() -> void:
+	item_badge = ItemBadge.new()
+	item_badge.custom_minimum_size = Vector2(300, 150)
+	item_badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	item_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	item_badge.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	item_badge.offset_right = -24
+	item_badge.offset_bottom = -20
+	item_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(item_badge)
 
-# charges left, the most there can be, and whether one can be fired right now
-func set_hooks(charges: int, _max_charges: int, can_fire: bool) -> void:
-	hook_badge.set_state(charges, can_fire)
+# The power-ups held, which one is selected, and whether it can be used right now
+func set_items(items: Array[int], index: int, can_use: bool) -> void:
+	item_badge.set_state(items, index, can_use)
+
+# The slot machine, in front of everything else, until it has handed out the power-ups
+func show_slot_machine() -> SlotMachine:
+	var machine := SlotMachine.new()
+	add_child(machine)
+	item_badge.visible = false
+	machine.finished.connect(func(_loadout): item_badge.visible = true)
+	return machine
 
 # Random events, top centre: the countdown to the next draw, and under it the event in play
 

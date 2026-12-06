@@ -89,3 +89,92 @@ static func rumble() -> AudioStreamWAV:
 				s[i] = raw[i] * w + raw[n + i] * (1.0 - w)
 		_cache["rumble"] = to_wav(s, true)
 	return _cache["rumble"]
+
+# A slot-machine reel clicking past one symbol: a short bright click
+static func tick() -> AudioStreamWAV:
+	if not _cache.has("tick"):
+		var n: int = int(RATE * 0.03)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var last: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			var noise: float = randf_range(-1.0, 1.0)
+			var bright: float = noise - last   # a crude high-pass, so it clicks rather than hisses
+			last = noise
+			s[i] = (bright * 0.5 + sin(TAU * 2400.0 * t) * 0.6) * exp(-t * 160.0)
+		_cache["tick"] = to_wav(s)
+	return _cache["tick"]
+
+# A reel landing: a two-note bell
+static func ding() -> AudioStreamWAV:
+	if not _cache.has("ding"):
+		var n: int = int(RATE * 0.9)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			var t: float = float(i) / RATE
+			var note: float = 1318.5 if t < 0.09 else 1760.0
+			var since: float = t if t < 0.09 else t - 0.09
+			var bell: float = sin(TAU * note * t) + sin(TAU * note * 2.0 * t) * 0.35 + sin(TAU * note * 3.01 * t) * 0.15
+			s[i] = bell * exp(-since * 5.0) * minf(since / 0.004, 1.0)
+		_cache["ding"] = to_wav(s)
+	return _cache["ding"]
+
+# Nitro: a rush of air that sweeps up, over a low roar
+static func whoosh() -> AudioStreamWAV:
+	if not _cache.has("whoosh"):
+		var duration: float = 1.1
+		var n: int = int(RATE * duration)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var a: float = 0.0
+		var b: float = 0.0
+		var phase: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			var u: float = t / duration
+			var k: float = lerpf(0.05, 0.5, minf(u * 2.5, 1.0))
+			a += (randf_range(-1.0, 1.0) - a) * k
+			b += (a - b) * k
+			phase += TAU * lerpf(70.0, 140.0, u) / RATE
+			var envelope: float = minf(t / 0.05, 1.0) * pow(1.0 - u, 1.5)
+			s[i] = (b * 2.0 + sin(phase) * 0.5 + sin(phase * 2.0) * 0.2) * envelope
+		_cache["whoosh"] = to_wav(s)
+	return _cache["whoosh"]
+
+# Oil hitting the road: a wet, falling blorp
+static func splat() -> AudioStreamWAV:
+	if not _cache.has("splat"):
+		var duration: float = 0.4
+		var n: int = int(RATE * duration)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var a: float = 0.0
+		var phase: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			a += (randf_range(-1.0, 1.0) - a) * 0.25
+			phase += TAU * lerpf(320.0, 70.0, minf(t / 0.25, 1.0)) / RATE
+			s[i] = (sin(phase) * 0.9 + a * 0.6) * minf(t / 0.004, 1.0) * exp(-t * 9.0)
+		_cache["splat"] = to_wav(s)
+	return _cache["splat"]
+
+# A fireball launching: a quick roaring rush of flame
+static func fwoosh() -> AudioStreamWAV:
+	if not _cache.has("fwoosh"):
+		var duration: float = 0.7
+		var n: int = int(RATE * duration)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var a: float = 0.0
+		var b: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			var k: float = lerpf(0.6, 0.08, minf(t / duration, 1.0))
+			a += (randf_range(-1.0, 1.0) - a) * k
+			b += (a - b) * k
+			var crackle: float = randf_range(-1.0, 1.0) if randf() < 0.02 else 0.0
+			s[i] = (b * 2.5 + crackle * 0.6) * minf(t / 0.02, 1.0) * exp(-t * 4.5)
+		_cache["fwoosh"] = to_wav(s)
+	return _cache["fwoosh"]

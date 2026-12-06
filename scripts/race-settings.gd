@@ -18,6 +18,13 @@ const TRACKS: Array[Dictionary] = [
 ]
 static var track: int = 0
 
+# The player's car. The rival always drives the rally car.
+const CARS: Array[Dictionary] = [
+	{"name": "RALLY"},
+	{"name": "CLASSIC"},   # the boxy eighties coupé (coupe-model.gd)
+]
+static var car: int = 0
+
 static func track_scene() -> String:
 	return TRACKS[track]["scene"]
 

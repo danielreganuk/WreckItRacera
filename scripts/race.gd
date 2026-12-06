@@ -1,6 +1,7 @@
 extends Node3D
 
-# Runs a race: applies the AI difficulty, holds the cars on the grid until the F1-style start lights
+# Runs a race: applies the AI difficulty, puts up the power-up slot machine (slot-machine.gd) and
+# hands the player what it lands on, holds the cars on the grid until the F1-style start lights
 # go out, counts laps against the lap limit chosen in the menu, times the player's laps, tracks
 # race positions and shows the results when the player finishes. From lights out, a random event
 # (race-events.gd) is drawn every 12 seconds.
@@ -22,6 +23,7 @@ var start_time: float = 0.0
 var lights_lit: int = 0
 var lights_out_at: float = 0.0
 var racing: bool = false
+var slots_done: bool = false     # the start lights wait for the slot machine
 
 # Race progress along the AI's waypoint loop, in segments from the finish line.
 # A lap is the waypoint count, so a car has finished lap k once its progress reaches k * count.
@@ -50,6 +52,7 @@ func _ready() -> void:
 	ai_vehicle.ai_corner_caution = settings["corner_caution"]
 	ai_vehicle.ai_aim_error = settings["aim_error"]
 	lap_limit = RaceSettings.laps
+	player.use_car(RaceSettings.car)
 
 	hud = preload("res://scripts/race-hud.gd").new()
 	add_child(hud)
@@ -65,6 +68,9 @@ func _ready() -> void:
 	add_child(events)
 	events.setup(self, hud, player)
 
+	hud.show_gantry(false)
+	hud.show_slot_machine().finished.connect(on_slots_finished)
+
 	track = ai_vehicle.waypoints
 	finish_s = path_param(finish_line)
 	for car in vehicles():
@@ -73,6 +79,8 @@ func _ready() -> void:
 		last_s[car] = s
 		progress[car] = wrapf(s - finish_s, -track.size() / 2.0, track.size() / 2.0)
 		laps_done[car] = 0
+		car.burned.connect(func(attacker: Vehicle): on_burned(car, attacker))
+		car.slipped.connect(func(dropper: Vehicle): on_slipped(car, dropper))
 
 	lights_out_at = LIGHT_INTERVAL * 5 + randf_range(LIGHTS_OUT_DELAY.x, LIGHTS_OUT_DELAY.y)
 	update_hud()
@@ -86,12 +94,30 @@ func vehicles() -> Array[Vehicle]:
 
 func _process(delta: float) -> void:
 	if not racing:
-		run_start_lights(delta)
+		if slots_done:
+			run_start_lights(delta)
 	elif not player_finished:
 		race_time += delta
 	update_progress()
 	update_wrong_way(delta)
 	update_hud()
+
+# The slot machine has paid out: the player takes the power-ups into the race and the lights begin
+func on_slots_finished(loadout: Array) -> void:
+	player.set_items(loadout)
+	slots_done = true
+	hud.show_gantry(true)
+
+# Pop-ups for power-ups landing on the player or thrown by them
+func on_burned(car: Vehicle, attacker: Vehicle) -> void:
+	if car == player:
+		hud.show_toast("BURNT!", "Back to your last safe spot", PowerUps.color(PowerUps.Kind.FIREBALL))
+	elif attacker == player:
+		hud.show_toast("TOASTED!", "", PowerUps.color(PowerUps.Kind.FIREBALL))
+
+func on_slipped(car: Vehicle, dropper: Vehicle) -> void:
+	if car != player and dropper == player:
+		hud.show_toast("SLICK!", "", PowerUps.color(PowerUps.Kind.OIL))
 
 # Start lights: one pair every LIGHT_INTERVAL, then all go out after a random hold and the race starts
 
@@ -192,7 +218,7 @@ func update_hud() -> void:
 	hud.set_lap(clampi(laps_done[player] + 1, 1, lap_limit), lap_limit)
 	var current: float = race_time - lap_start if racing and not player_finished else (last_lap if player_finished else 0.0)
 	hud.set_times(current, best_lap, last_lap)
-	hud.set_hooks(player.hook_charges, Vehicle.HOOK_CHARGES, player.can_fire_hook())
+	hud.set_items(player.items, player.item_index, player.can_use_item())
 	hud.set_wrong_way(wrong_way_for > 0.6)
 
 # The player is going the wrong way when the car points back down the track

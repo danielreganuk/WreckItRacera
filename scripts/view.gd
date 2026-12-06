@@ -32,8 +32,8 @@ func _physics_process(delta):
 
 	camera.position.z = lerp(camera.position.z, target_z, delta * 0.5)
 
-	# Widen the view while boosting, for a sense of speed
-	var fov_target: float = base_fov + (BOOST_FOV_EXTRA if target.boost_time > 0.0 else 0.0)
+	# Widen the view while boosting or on nitro, for a sense of speed
+	var fov_target: float = base_fov + (BOOST_FOV_EXTRA if target.is_boosting() else 0.0)
 	camera.fov = lerpf(camera.fov, fov_target, delta * 3.0)
 
 	# Shake

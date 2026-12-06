@@ -66,7 +66,8 @@ var ai_offset_ready: bool = false
 var spin_speed: float = 0.0
 var spin_time: float = 0.0
 
-# Grappling hook (player only): a claw flies out, grabs the car ahead and flings it backwards
+# Grappling hook: a claw flies out, grabs the car ahead and flings it backwards. It is one of the
+# power-ups (see below); a grab uses it up, a miss does not.
 
 const HOOK_RANGE: float = 30.0
 const HOOK_COOLDOWN: float = 4.0
@@ -89,9 +90,6 @@ var hook_timer: float = 0.0
 var hook_cooldown: float = 0.0
 var hook_side: float = 1.0
 var hook_miss_point: Vector3
-var hook_was_pressed: bool = false
-const HOOK_CHARGES: int = 3
-var hook_charges: int = HOOK_CHARGES   # a grab uses one; a miss is free
 
 # Held true by the race until the start lights go out
 var controls_locked: bool = false
@@ -145,7 +143,43 @@ var uturn_left: float = 0.0        # radians still to turn
 var uturn_dir: float = 1.0
 var wrong_way_time: float = 0.0
 var flames: Array[GPUParticles3D] = []
+var boost_flame_process: ParticleProcessMaterial
+var nitro_flame_process: ParticleProcessMaterial
 var headlights: Array[Light3D] = []
+
+# Power-ups, won on the slot machine before the race (see power-ups.gd and slot-machine.gd).
+# The player holds them in a list, uses the selected one with E and moves along the list with Q.
+
+signal burned(attacker: Vehicle)   # hit by a fireball
+signal slipped(dropper: Vehicle)   # spun out on an oil slick
+
+const ITEM_COOLDOWN: float = 0.4
+const NITRO_TIME: float = 2.2
+const NITRO_BOOST: float = 2.0     # top speed multiplier while the nitro burns
+const NITRO_KICK: float = 3.0      # an instant shove forwards, in metres per second
+const BURN_TIME: float = 1.4       # how long a burnt car sits in flames before it respawns
+const RESPAWN_GHOST: float = 1.5   # after respawning it blinks and can't be hit or bumped
+const SPOT_EVERY: float = 0.25     # how often a safe spot is noted
+const SPOT_COUNT: int = 24         # how many are kept
+const SPOT_AGE: float = 1.5        # a burnt car goes back to a safe spot at least this old
+const ROAD_REACH: float = 5.5      # a safe spot is no further than this from the racing line
+const CHARRED := Color(0.07, 0.06, 0.055)
+
+var items: Array[int] = []
+var item_index: int = 0
+var item_cooldown: float = 0.0
+var use_was_pressed: bool = false
+var cycle_was_pressed: bool = false
+var nitro_time: float = 0.0
+var burn_time: float = 0.0
+var respawn_ghost: float = 0.0
+var safe_spots: Array[Dictionary] = []   # {position, basis, time}, oldest first
+var spot_timer: float = 0.0
+var clock: float = 0.0
+var paint_material: StandardMaterial3D
+var item_sound: AudioStreamPlayer3D
+var burn_fire: GPUParticles3D
+var burn_smoke: GPUParticles3D
 
 # Public Functions
 
@@ -157,6 +191,7 @@ func _ready() -> void:
 	make_hook_visuals()
 	make_gravel_effects()
 	make_event_effects()
+	make_item_effects()
 	set_render_layer(vehicle_model)
 
 func set_render_layer(node: Node) -> void:
@@ -171,7 +206,7 @@ func apply_livery() -> void:
 	if vehicle_body != null:
 		var source := vehicle_body.get_active_material(0) as StandardMaterial3D
 		if source != null:
-			var paint_material := source.duplicate() as StandardMaterial3D
+			paint_material = source.duplicate() as StandardMaterial3D
 			paint_material.albedo_color = paint_color
 			# Glossy lacquered paint
 			paint_material.roughness = 0.3
@@ -185,6 +220,47 @@ func apply_livery() -> void:
 		if label != null:
 			label.text = car_number
 
+# Car choice: swap the model for another car's. 0 is the rally car the scene was built with,
+# 1 the classic coupé (coupe-model.gd), which brings its own red paint.
+
+const RALLY_NUMBER_POSITION := Vector3(0.753, 0.502, 0.08)
+var car_index: int = 0
+var scene_paint_color: Color
+
+func use_car(index: int) -> void:
+	if index == car_index:
+		return
+	if car_index == 0:
+		scene_paint_color = paint_color
+	car_index = index
+	var old_model := vehicle_model.get_node("Model")
+	vehicle_model.remove_child(old_model)
+	old_model.queue_free()
+	var model: Node3D
+	var number_position := RALLY_NUMBER_POSITION
+	if index == 1:
+		model = CoupeModel.build()
+		paint_color = CoupeModel.PAINT
+		number_position = CoupeModel.NUMBER_POSITION
+	else:
+		model = preload("res://models/vehicle-rally.glb").instantiate()
+		paint_color = scene_paint_color
+	model.name = "Model"
+	model.scale = Vector3.ONE * 0.72
+	vehicle_model.add_child(model)
+	vehicle_model.move_child(model, 0)
+	vehicle_body = model.get_node_or_null("body")
+	wheel_fl = model.get_node_or_null("wheel-front-left")
+	wheel_fr = model.get_node_or_null("wheel-front-right")
+	wheel_bl = model.get_node_or_null("wheel-back-left")
+	wheel_br = model.get_node_or_null("wheel-back-right")
+	for side in ["NumberLeft", "NumberRight"]:
+		var label := get_node_or_null("Container/RallyKit/" + side) as Label3D
+		if label != null:
+			label.position = Vector3(signf(label.position.x) * number_position.x, number_position.y, number_position.z)
+	apply_livery()
+	set_render_layer(model)
+
 # Functions
 
 func _physics_process(delta):
@@ -196,6 +272,10 @@ func _physics_process(delta):
 	handle_input(delta)
 
 	update_hook(delta)
+
+	update_items(delta)
+
+	update_burn(delta)
 
 	# Spin-out: the nose is turned by the hit and the car gets no throttle until it settles
 	if spin_time > 0.0:
@@ -269,7 +349,7 @@ func _physics_process(delta):
 
 func handle_input(delta):
 
-	if controls_locked:
+	if controls_locked or burn_time > 0.0:
 		input = Vector3.ZERO
 	elif raycast.is_colliding():
 		if ai_controlled:
@@ -281,6 +361,8 @@ func handle_input(delta):
 			input.z *= GRAVEL_SPEED
 		if boost_time > 0.0 and input.z > 0.0:
 			input.z *= BOOST
+		if nitro_time > 0.0:
+			input.z = NITRO_BOOST
 	# During and just after a U-turn the car drives itself, the wrong way
 	if (uturn_left > 0.0 or wrong_way_time > 0.0) and not controls_locked:
 		input = Vector3(0.0, 0.0, 0.8)
@@ -424,8 +506,10 @@ func check_car_contacts() -> void:
 			continue
 		var id: int = other.get_instance_id()
 		now[id] = true
-		# A car flung by the hook passes through the car that flung it
+		# A car flung by the hook passes through the car that flung it, and a respawned car through everyone
 		if (ghost_time > 0.0 and ghost_with == other) or (other.ghost_time > 0.0 and other.ghost_with == self):
+			continue
+		if respawn_ghost > 0.0 or other.respawn_ghost > 0.0:
 			continue
 		# The push-apart runs every frame, but the impulse and spin only on the first frame of a contact
 		resolve_car_contact(other, hit["normal"], hit["depth"], not touching.has(id))
@@ -498,9 +582,9 @@ func _play_impact(strength: float) -> void:
 
 # Grappling hook
 #
-# Press E on a straight with a car ahead of you in range. A claw flies out, clamps onto their rear
-# wing and flings them backwards and out of your lane, spinning. Pressing E with no car in range
-# fires the claw straight ahead and reels it back in (short cooldown).
+# With the grapple selected, press E with a car ahead of you in range. A claw flies out, clamps onto
+# their rear wing and flings them backwards and out of your lane, spinning. Pressing E with no car in
+# range fires the claw straight ahead and reels it back in (short cooldown) and keeps the grapple.
 
 func make_hook_visuals() -> void:
 	var cylinder := CylinderMesh.new()
@@ -592,12 +676,6 @@ func update_hook(delta: float) -> void:
 	hook_cooldown = maxf(hook_cooldown - delta, 0.0)
 	ghost_time = maxf(ghost_time - delta, 0.0)
 
-	if not ai_controlled:
-		var pressed: bool = Input.is_action_pressed("hook")
-		if pressed and not hook_was_pressed and can_fire_hook():
-			fire_hook(find_hook_target())
-		hook_was_pressed = pressed
-
 	if hook_state == Hook.IDLE:
 		return
 	if hook_target != null and not is_instance_valid(hook_target):
@@ -644,7 +722,7 @@ func update_hook(delta: float) -> void:
 	draw_hook()
 
 func can_fire_hook() -> bool:
-	return hook_state == Hook.IDLE and hook_cooldown <= 0.0 and spin_time <= 0.0 and hook_charges > 0 and not controls_locked
+	return hook_state == Hook.IDLE and hook_cooldown <= 0.0 and spin_time <= 0.0 and burn_time <= 0.0 and not controls_locked
 
 func fire_hook(target: Vehicle) -> void:
 	hook_target = target
@@ -654,7 +732,6 @@ func fire_hook(target: Vehicle) -> void:
 	hook_state = Hook.FLYING
 	if target != null:
 		hook_cooldown = HOOK_COOLDOWN
-		hook_charges -= 1
 		var rel: Vector3 = target.sphere.global_position - sphere.global_position
 		hook_side = 1.0 if car_axes()[1].dot(rel) >= 0.0 else -1.0
 	else:
@@ -699,7 +776,7 @@ func find_hook_target() -> Vehicle:
 	var best_score: float = INF
 	for node in get_tree().get_nodes_in_group("vehicles"):
 		var other := node as Vehicle
-		if other == null or other == self:
+		if other == null or other == self or not other.can_be_hit():
 			continue
 		var rel: Vector3 = other.sphere.global_position - sphere.global_position
 		rel.y = 0.0
@@ -971,6 +1048,20 @@ func make_event_effects() -> void:
 	flame_process.scale_max = 0.38
 	flame_process.scale_curve = shrink_texture
 	flame_process.color_ramp = fire_ramp
+	boost_flame_process = flame_process
+
+	# Nitro burns hotter: longer, bluer jets
+	nitro_flame_process = flame_process.duplicate() as ParticleProcessMaterial
+	var blue := Gradient.new()
+	blue.offsets = PackedFloat32Array([0.0, 0.3, 0.65, 1.0])
+	blue.colors = PackedColorArray([Color(0.9, 0.97, 1.0, 0.75), Color(0.35, 0.65, 1.0, 0.6), Color(0.2, 0.3, 1.0, 0.3), Color(0.05, 0.05, 0.4, 0.0)])
+	var blue_ramp := GradientTexture1D.new()
+	blue_ramp.gradient = blue
+	nitro_flame_process.color_ramp = blue_ramp
+	nitro_flame_process.initial_velocity_min = 8.0
+	nitro_flame_process.initial_velocity_max = 12.0
+	nitro_flame_process.scale_min = 0.3
+	nitro_flame_process.scale_max = 0.5
 
 	var flame_material := StandardMaterial3D.new()
 	flame_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1034,9 +1125,13 @@ func update_events(delta: float) -> void:
 		uturn_left -= step
 		if uturn_left <= 0.0:
 			wrong_way_time = WRONG_WAY_TIME
-	var flaming: bool = boost_time > 0.0 and input.z > 0.1
+	var nitro_on: bool = nitro_time > 0.0
+	var flaming: bool = nitro_on or (boost_time > 0.0 and input.z > 0.1)
+	var process: ParticleProcessMaterial = nitro_flame_process if nitro_on else boost_flame_process
 	for emitter in flames:
 		emitter.emitting = flaming
+		if emitter.process_material != process:
+			emitter.process_material = process
 
 # No grip: too much lock at speed for too long and the tail comes round
 func update_spin_risk(delta: float) -> void:
@@ -1087,6 +1182,273 @@ func jolt(strength: float) -> void:
 	sphere.apply_central_impulse(shove * sphere.mass)
 	angular_speed += randf_range(-1.5, 1.5) * strength
 	landing_puff.restart()
+
+# Power-ups
+#
+# GRAPPLE uses the hook above. NITRO, OIL SPILL and FIREBALL are here, along with what happens to a
+# car on the wrong end of them: oil spins it out, and a fireball sets it alight and, a moment later,
+# puts it back at the last safe spot it drove over.
+
+func set_items(list: Array) -> void:
+	items.clear()
+	for kind in list:
+		items.append(int(kind))
+	item_index = 0
+
+# The power-up E will use, or -1 with none left
+func selected_item() -> int:
+	return items[item_index] if not items.is_empty() else -1
+
+func update_items(delta: float) -> void:
+	item_cooldown = maxf(item_cooldown - delta, 0.0)
+	nitro_time = maxf(nitro_time - delta, 0.0)
+	if ai_controlled:
+		return
+	var cycle: bool = Input.is_action_pressed("cycle_item")
+	if cycle and not cycle_was_pressed and items.size() > 1:
+		item_index = (item_index + 1) % items.size()
+	cycle_was_pressed = cycle
+	var use: bool = Input.is_action_pressed("hook")
+	if use and not use_was_pressed and can_use_item():
+		use_item()
+	use_was_pressed = use
+
+func can_use_item() -> bool:
+	if items.is_empty() or controls_locked or burn_time > 0.0 or spin_time > 0.0 or item_cooldown > 0.0:
+		return false
+	match selected_item():
+		PowerUps.Kind.HOOK:
+			return can_fire_hook()
+		PowerUps.Kind.NITRO:
+			return nitro_time <= 0.0
+	return true
+
+func use_item() -> void:
+	item_cooldown = ITEM_COOLDOWN
+	match selected_item():
+		PowerUps.Kind.HOOK:
+			var target: Vehicle = find_hook_target()
+			fire_hook(target)
+			if target != null:
+				take_item()
+		PowerUps.Kind.NITRO:
+			start_nitro()
+			take_item()
+		PowerUps.Kind.OIL:
+			drop_oil()
+			take_item()
+		PowerUps.Kind.FIREBALL:
+			fire_fireball()
+			take_item()
+
+func take_item() -> void:
+	items.remove_at(item_index)
+	if item_index >= items.size():
+		item_index = 0
+
+func is_boosting() -> bool:
+	return boost_time > 0.0 or nitro_time > 0.0
+
+# Cars that are burning or have just respawned can't be hooked, oiled or burnt again
+func can_be_hit() -> bool:
+	return burn_time <= 0.0 and respawn_ghost <= 0.0
+
+func play_item_sound(stream: AudioStream, volume: float = 0.0) -> void:
+	item_sound.stream = stream
+	item_sound.volume_db = volume
+	item_sound.play()
+
+func start_nitro() -> void:
+	nitro_time = NITRO_TIME
+	linear_speed = maxf(linear_speed, 1.0)
+	sphere.apply_central_impulse(car_axes()[0] * NITRO_KICK * sphere.mass)
+	play_item_sound(Synth.whoosh(), -2.0)
+
+func drop_oil() -> void:
+	var slick := OilSlick.new()
+	get_parent().add_child(slick)
+	slick.spill(self, ground_below(vehicle_model.to_global(Vector3(0, 0.5, -2.2))))
+
+func fire_fireball() -> void:
+	var forward: Vector3 = car_axes()[0]
+	var fireball := FireBall.new()
+	get_parent().add_child(fireball)
+	fireball.launch(self, vehicle_model.to_global(Vector3(0, 0.6, 1.6)), forward, sphere.linear_velocity.dot(forward))
+	play_item_sound(Synth.fwoosh(), -2.0)
+
+# The road (or grass) straight under a point, or a little below it if there is nothing there
+func ground_below(point: Vector3) -> Vector3:
+	var query := PhysicsRayQueryParameters3D.create(point + Vector3(0, 2, 0), point + Vector3(0, -6, 0), 1)
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	return hit["position"] if not hit.is_empty() else point - Vector3(0, 0.5, 0)
+
+# Drove into an oil slick: the car spins round and loses most of its speed. False when the car can't
+# be caught out right now (it has just respawned), so the oil stays where it is for the next one.
+func hit_oil(dropper: Vehicle) -> bool:
+	if not can_be_hit():
+		return false
+	spin_out((1.0 if randf() < 0.5 else -1.0) * randf_range(10.0, 13.0), 1.2)
+	linear_speed *= 0.35
+	slipped.emit(dropper)
+	return true
+
+# Hit by a fireball: a hop, the paint chars black and the car burns, then it respawns
+func burn(attacker: Vehicle) -> void:
+	if not can_be_hit():
+		return
+	burn_time = BURN_TIME
+	nitro_time = 0.0
+	linear_speed = 0.0
+	var v: Vector3 = sphere.linear_velocity
+	sphere.apply_central_impulse(Vector3(-v.x * 0.6, 4.5 - v.y, -v.z * 0.6) * sphere.mass)
+	spin_out((1.0 if randf() < 0.5 else -1.0) * 6.0, 0.8)
+	set_charred(true)
+	_play_impact(5.0)
+	burned.emit(attacker)
+
+func update_burn(delta: float) -> void:
+	clock += delta
+	if burn_time > 0.0:
+		burn_time -= delta
+		if burn_time <= 0.0:
+			respawn()
+	elif respawn_ghost > 0.0:
+		respawn_ghost -= delta
+		set_body_visible(respawn_ghost <= 0.0 or fmod(respawn_ghost, 0.2) > 0.08)
+	else:
+		note_safe_spot(delta)
+	burn_fire.emitting = burn_time > 0.0
+	burn_smoke.emitting = burn_time > 0.0
+
+# Every SPOT_EVERY seconds, remember where the car is if it is a good place to put it back: on the
+# ground, upright, near the racing line and under control
+func note_safe_spot(delta: float) -> void:
+	spot_timer -= delta
+	if spot_timer > 0.0:
+		return
+	spot_timer = SPOT_EVERY
+	if not raycast.is_colliding() or normal.y < 0.85 or spin_time > 0.0 or uturn_left > 0.0 or wrong_way_time > 0.0:
+		return
+	if not near_racing_line(sphere.global_position):
+		return
+	safe_spots.append({"position": sphere.global_position, "basis": vehicle_model.global_basis, "time": clock})
+	if safe_spots.size() > SPOT_COUNT:
+		safe_spots.pop_front()
+
+# The race keeps the racing line in `track`; with no race (the menu) every spot counts as on it
+func near_racing_line(pos: Vector3) -> bool:
+	var line = get_parent().get("track")
+	if not (line is PackedVector3Array) or line.size() < 2:
+		return true
+	var flat := Vector3(pos.x, 0.0, pos.z)
+	for i in line.size():
+		var a: Vector3 = line[i] * Vector3(1, 0, 1)
+		var ab: Vector3 = line[(i + 1) % line.size()] * Vector3(1, 0, 1) - a
+		var t: float = clampf((flat - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+		if (a + ab * t).distance_to(flat) < ROAD_REACH:
+			return true
+	return false
+
+# The newest safe spot that is at least SPOT_AGE old, so the burn costs some ground
+func pick_safe_spot() -> Dictionary:
+	for i in range(safe_spots.size() - 1, -1, -1):
+		if clock - safe_spots[i]["time"] >= SPOT_AGE:
+			return safe_spots[i]
+	if not safe_spots.is_empty():
+		return safe_spots[0]
+	var flat_basis := Basis.looking_at(-car_axes()[0], Vector3.UP)   # upright, facing the same way (the model faces +z)
+	return {"position": sphere.global_position, "basis": flat_basis}
+
+func respawn() -> void:
+	var spot: Dictionary = pick_safe_spot()
+	sphere.global_position = spot["position"] + Vector3(0, 0.3, 0)
+	sphere.linear_velocity = Vector3.ZERO
+	sphere.angular_velocity = Vector3.ZERO
+	vehicle_model.global_basis = spot["basis"]
+	vehicle_model.position = sphere.position - Vector3(0, 0.65, 0)
+	prev_position = vehicle_model.position
+	linear_speed = 0.0
+	acceleration = 0.0
+	angular_speed = 0.0
+	spin_time = 0.0
+	spin_speed = 0.0
+	uturn_left = 0.0
+	wrong_way_time = 0.0
+	touching.clear()
+	set_charred(false)
+	respawn_ghost = RESPAWN_GHOST
+	landing_puff.restart()
+
+func set_charred(charred: bool) -> void:
+	if paint_material == null:
+		return
+	paint_material.albedo_color = CHARRED if charred else paint_color
+	paint_material.roughness = 0.95 if charred else 0.3
+	paint_material.clearcoat = 0.0 if charred else 1.0
+
+func set_body_visible(shown: bool) -> void:
+	for path in ["Container/Model", "Container/RallyKit"]:
+		var node := get_node_or_null(path) as Node3D
+		if node != null:
+			node.visible = shown
+
+func make_item_effects() -> void:
+	item_sound = AudioStreamPlayer3D.new()
+	item_sound.unit_size = 10.0
+	vehicle_model.add_child(item_sound)
+
+	# Burning: flames licking up off the whole car, and a column of black smoke
+	var smoke_texture: Texture2D = preload("res://sprites/smoke.png")
+	var fire := ParticleProcessMaterial.new()
+	fire.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	fire.emission_box_extents = Vector3(0.6, 0.2, 1.0)
+	fire.direction = Vector3(0, 1, 0)
+	fire.spread = 20.0
+	fire.initial_velocity_min = 1.5
+	fire.initial_velocity_max = 3.5
+	fire.gravity = Vector3(0, 3.0, 0)
+	fire.angle_min = -180.0
+	fire.angle_max = 180.0
+	fire.scale_min = 0.6
+	fire.scale_max = 1.2
+	fire.scale_curve = SkyBomb.curve_texture([Vector2(0, 1.0), Vector2(1, 0.3)])
+	fire.color_ramp = SkyBomb.gradient_texture([0.0, 0.3, 0.7, 1.0],
+		[Color(1, 0.9, 0.6, 1), Color(1, 0.55, 0.12, 0.9), Color(0.85, 0.18, 0.03, 0.5), Color(0.2, 0.03, 0.0, 0)])
+	burn_fire = make_burn_emitter(fire, SkyBomb.quad(SkyBomb.particle_material(smoke_texture, true)), 48, 0.55)
+
+	var smoke := ParticleProcessMaterial.new()
+	smoke.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	smoke.emission_box_extents = Vector3(0.5, 0.2, 0.8)
+	smoke.direction = Vector3(0, 1, 0)
+	smoke.spread = 15.0
+	smoke.initial_velocity_min = 2.0
+	smoke.initial_velocity_max = 3.5
+	smoke.gravity = Vector3(0, 1.0, 0)
+	smoke.damping_min = 0.5
+	smoke.damping_max = 1.0
+	smoke.angle_min = -180.0
+	smoke.angle_max = 180.0
+	smoke.scale_min = 1.0
+	smoke.scale_max = 1.8
+	smoke.scale_curve = SkyBomb.curve_texture([Vector2(0, 0.5), Vector2(1, 1.3)])
+	smoke.alpha_curve = SkyBomb.curve_texture([Vector2(0, 0), Vector2(0.2, 1), Vector2(1, 0)])
+	smoke.color = Color(0.1, 0.09, 0.09, 0.75)
+	burn_smoke = make_burn_emitter(smoke, SkyBomb.quad(SkyBomb.particle_material(smoke_texture, false)), 30, 1.6)
+
+func make_burn_emitter(process: ParticleProcessMaterial, mesh: Mesh, amount: int, lifetime: float) -> GPUParticles3D:
+	var emitter := GPUParticles3D.new()
+	emitter.position = Vector3(0, 0.5, 0)
+	emitter.amount = amount
+	emitter.lifetime = lifetime
+	emitter.fixed_fps = 60
+	emitter.local_coords = false
+	emitter.emitting = false
+	emitter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	emitter.process_material = process
+	emitter.draw_pass_1 = mesh
+	emitter.visibility_aabb = AABB(Vector3(-8, -2, -8), Vector3(16, 12, 16))
+	vehicle_model.add_child(emitter)
+	return emitter
 
 # Align vehicle with normal
 
