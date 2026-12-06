@@ -26,7 +26,7 @@ static func scatter(parent: Node3D, line: PackedVector3Array) -> Array[FuelCan]:
 		var i: int = (line.size() / (PER_LAP * 2) + k * line.size() / PER_LAP) % line.size()
 		var can := FuelCan.new()
 		parent.add_child(can)
-		can.global_position = line[i] * Vector3(1, 0, 1)
+		can.global_position = line[i]
 		cans.append(can)
 	return cans
 

@@ -224,8 +224,8 @@ func drop_bomb_near(car: Vehicle) -> void:
 	var spot: Vector3 = car.sphere.global_position + velocity * SkyBomb.FALL_TIME * randf_range(0.7, 1.15)
 	var scatter := Vector2.from_angle(randf() * TAU) * sqrt(randf()) * BOMB_SCATTER
 	spot += Vector3(scatter.x, 0.0, scatter.y)
-	spot = onto_road(spot)
-	var ground = ground_at(spot)
+	spot = onto_road(spot, car.sphere.global_position.y)
+	var ground = ground_at(spot, car.sphere.global_position.y)
 	if ground == null:
 		return
 	var bomb := SkyBomb.new()
@@ -242,7 +242,7 @@ func on_bomb_exploded(at: Vector3) -> void:
 # Pull a point onto the road: no further from the racing line than ROAD_REACH
 const ROAD_REACH: float = 2.8
 
-func onto_road(spot: Vector3) -> Vector3:
+func onto_road(spot: Vector3, ref_y: float = 0.0) -> Vector3:
 	var line: PackedVector3Array = race.track
 	if line.size() < 2:
 		return spot
@@ -250,12 +250,16 @@ func onto_road(spot: Vector3) -> Vector3:
 	var best: Vector3 = flat
 	var best_d: float = INF
 	for i in line.size():
-		var a: Vector3 = line[i] * Vector3(1, 0, 1)
-		var b: Vector3 = line[(i + 1) % line.size()] * Vector3(1, 0, 1)
+		var a3: Vector3 = line[i]
+		var b3: Vector3 = line[(i + 1) % line.size()]
+		var a: Vector3 = a3 * Vector3(1, 0, 1)
+		var b: Vector3 = b3 * Vector3(1, 0, 1)
 		var ab: Vector3 = b - a
 		var t: float = clampf((flat - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
 		var p: Vector3 = a + ab * t
-		var d: float = p.distance_squared_to(flat)
+		var py: float = lerpf(a3.y, b3.y, t)
+		var dy: float = (ref_y - 0.5) - py
+		var d: float = p.distance_squared_to(flat) + (dy * 3.5) * (dy * 3.5)
 		if d < best_d:
 			best_d = d
 			best = p
@@ -265,9 +269,14 @@ func onto_road(spot: Vector3) -> Vector3:
 	return best + off
 
 # The ground (track, gravel or grass) straight below a point, or null if there is none
-func ground_at(spot: Vector3):
-	var query := PhysicsRayQueryParameters3D.create(spot + Vector3(0, 30, 0), spot + Vector3(0, -10, 0), 1)
-	var hit: Dictionary = race.get_world_3d().direct_space_state.intersect_ray(query)
+func ground_at(spot: Vector3, ref_y: float = 0.0):
+	var space := race.get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(Vector3(spot.x, ref_y + 4.5, spot.z), Vector3(spot.x, ref_y - 6.0, spot.z), 1)
+	var hit: Dictionary = space.intersect_ray(query)
+	if not hit.is_empty():
+		return hit["position"]
+	var fallback := PhysicsRayQueryParameters3D.create(spot + Vector3(0, 30, 0), spot + Vector3(0, -10, 0), 1)
+	hit = space.intersect_ray(fallback)
 	if hit.is_empty():
 		return null
 	return hit["position"]

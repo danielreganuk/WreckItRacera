@@ -113,7 +113,7 @@ func explode() -> void:
 			continue
 		var offset: Vector3 = vehicle.sphere.global_position - ground
 		var reach: float = Vector2(offset.x, offset.z).length()
-		if reach < BLAST_RADIUS + 0.5 and offset.y < 3.5:
+		if reach < BLAST_RADIUS + 0.5 and absf(offset.y) < 3.5:
 			vehicle.blast(ground, lerpf(1.0, 0.65, clampf(reach / BLAST_RADIUS, 0.0, 1.0)))
 
 	# Fireball, smoke and flying dirt

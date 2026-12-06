@@ -11,6 +11,22 @@ const LAP_CHOICES: Array[int] = [1, 3, 5, 10]
 static var laps: int = 3
 
 const TRACKS: Array[Dictionary] = [
+	{"id": "space", "name": "STARLIGHT ORBIT", "scene": "res://scenes/track-space.tscn",
+		"blurb": "Floating orbital highway among ringed planets, with an Orbital Overpass bridge and Zero-G ice deck."},
+	{"id": "tesco", "name": "TESCO CAR PARK", "scene": "res://scenes/track-tesco.tscn",
+		"blurb": "Every Little Helps! Weave past trolleys, speed bumps, a Level 2 multi-storey bridge and Tesco Petrol pits."},
+	{"id": "volcano", "name": "MAGMA CALDERA", "scene": "res://scenes/track-volcano.tscn",
+		"blurb": "Glowing lava pools, basalt chicanes, volcanic jumps and a blazing Lava Bridge overpass."},
+	{"id": "neon_tokyo", "name": "NEON TOKYO", "scene": "res://scenes/track-neon-tokyo.tscn",
+		"blurb": "Midnight cyberpunk expressway with a twin-crossing Wangan Skyway viaduct and neon pits."},
+	{"id": "egypt", "name": "PHARAOH'S DUNES", "scene": "res://scenes/track-egypt.tscn",
+		"blurb": "Race past great pyramids and obelisks, across the Royal Aqueduct bridge and Nile oasis splash."},
+	{"id": "candy", "name": "CANDY KINGDOM", "scene": "res://scenes/track-candy.tscn",
+		"blurb": "Sugar-rush figure-8 with a Wafer Bridge over chocolate mud, frosting ice and gumdrop whoops."},
+	{"id": "glacier", "name": "GLACIER PEAK", "scene": "res://scenes/track-glacier.tscn",
+		"blurb": "Alpine ski resort with a towering Sky Bridge, ski jump, glacial splash and chalet pit lane."},
+	{"id": "jungle", "name": "JURASSIC JUNGLE", "scene": "res://scenes/track-jungle.tscn",
+		"blurb": "Prehistoric rainforest with Mayan ruins, dino rib-cages, swamp mud and an ancient Temple Bridge."},
 	{"name": "TIMBERLINE", "scene": "res://scenes/timberline.tscn",
 		"blurb": "Long lap: tarmac, then a gravel forest stage with a jump."},
 	{"name": "SPRINT", "scene": "res://scenes/main.tscn",

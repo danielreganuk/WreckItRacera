@@ -583,6 +583,8 @@ func car_axes() -> Array:
 # Separating-axis test between two rectangles on the road.
 # Returns {normal, depth} when they overlap, with normal pointing from this car to the other.
 func footprint_overlap(other: Vehicle) -> Dictionary:
+	if absf(sphere.global_position.y - other.sphere.global_position.y) > 2.2:
+		return {}
 	var half: Vector2 = footprint_half_sizes()
 	var a_axes: Array = car_axes()
 	var b_axes: Array = other.car_axes()
@@ -892,6 +894,8 @@ func find_hook_target() -> Vehicle:
 		if other == null or other == self or not other.can_be_hit():
 			continue
 		var rel: Vector3 = other.sphere.global_position - sphere.global_position
+		if absf(rel.y) > 3.5:
+			continue
 		rel.y = 0.0
 		var dist: float = rel.length()
 		if dist < 1.0 or dist > HOOK_RANGE:
