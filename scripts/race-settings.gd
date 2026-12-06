@@ -45,9 +45,14 @@ static func event_interval() -> float:
 
 # The player's car. The rival always drives the rally car.
 const CARS: Array[Dictionary] = [
-	{"name": "RALLY"},
-	{"name": "CLASSIC"},   # the boxy eighties coupé (coupe-model.gd)
-	{"name": "AMG GT"},    # Mercedes-AMG GT Black Series (vehicle-amg-gt.glb)
+	{"name": "RALLY", "subtitle": "Group B Rally · All-Terrain Icon", "color": Color(0.95, 0.96, 0.98)},
+	{"name": "CLASSIC", "subtitle": "80s Rally Coupé · Boxy Street Legend", "color": Color(0.86, 0.15, 0.19)},
+	{"name": "AMG GT", "subtitle": "Mercedes-AMG GT · Black Series", "color": Color(0.58, 0.62, 0.68)},
+	{"name": "911 GT3", "subtitle": "Porsche 911 GT3 RS · Weissach Track", "color": Color(0.24, 0.76, 0.14)},
+	{"name": "HURACAN", "subtitle": "Lamborghini Huracán STO · V10 Aero", "color": Color(0.96, 0.74, 0.04)},
+	{"name": "GTR R34", "subtitle": "Skyline GT-R R34 · JDM Turbo Icon", "color": Color(0.06, 0.42, 0.88)},
+	{"name": "MUSTANG", "subtitle": "1969 Mustang Boss · V8 Fastback", "color": Color(0.92, 0.34, 0.04)},
+	{"name": "FORMULA", "subtitle": "Open-Wheel Formula · Downforce Racer", "color": Color(0.06, 0.68, 0.66)},
 ]
 static var car: int = 0
 

@@ -8,6 +8,12 @@ extends Node3D
 const DIFFICULTY_NAMES := ["EASY", "MEDIUM", "HARD"]
 
 var start_button: Button
+var select_car_button: Button
+var car_swatch: Panel
+var car_name_label: Label
+var car_sub_label: Label
+var car_select: CarSelect
+var menu_layer_root: Control
 var track_blurb: Label
 var content: Control
 var world: Node3D
@@ -46,6 +52,10 @@ func build_ui() -> void:
 	var ui := CanvasLayer.new()
 	add_child(ui)
 
+	menu_layer_root = Control.new()
+	menu_layer_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(menu_layer_root)
+
 	# Dark gradient on the left so the text reads over the track
 	var shade := TextureRect.new()
 	var gradient := Gradient.new()
@@ -60,14 +70,14 @@ func build_ui() -> void:
 	shade.stretch_mode = TextureRect.STRETCH_SCALE
 	shade.anchor_right = 0.68
 	shade.anchor_bottom = 1.0
-	ui.add_child(shade)
+	menu_layer_root.add_child(shade)
 
 	var margin := MarginContainer.new()
 	margin.anchor_bottom = 1.0
 	margin.add_theme_constant_override("margin_left", 72)
 	margin.add_theme_constant_override("margin_top", 26)
 	margin.add_theme_constant_override("margin_bottom", 22)
-	ui.add_child(margin)
+	menu_layer_root.add_child(margin)
 	content = margin
 
 	var column := VBoxContainer.new()
@@ -134,16 +144,12 @@ func build_ui() -> void:
 	update_lap_buttons()
 	column.add_child(spacer(8))
 
-	# Car: the menu's own car (the one the camera follows) changes to match
+	# Car: opens the full-screen 3D showroom with arrow browsing and clickable previews
 	column.add_child(section_label("CAR"))
-	var car_row := segment_row()
-	column.add_child(car_row)
-	var car_group := ButtonGroup.new()
-	for i in RaceSettings.CARS.size():
-		var button := segment_button(RaceSettings.CARS[i]["name"], 124, car_group)
-		button.button_pressed = i == RaceSettings.car
-		button.pressed.connect(set_car.bind(i))
-		car_row.add_child(button)
+	select_car_button = build_car_button()
+	select_car_button.pressed.connect(open_car_select)
+	column.add_child(select_car_button)
+	update_car_button()
 	column.add_child(spacer(14))
 
 	# Actions: race, with quit alongside
@@ -169,7 +175,7 @@ func build_ui() -> void:
 	quit_button.pressed.connect(func(): get_tree().quit())
 	actions.add_child(quit_button)
 
-	build_rules(ui)
+	build_rules(menu_layer_root)
 
 	# Session best lap on the chosen track, as a badge in the top right
 	best_badge = PanelContainer.new()
@@ -178,7 +184,7 @@ func build_ui() -> void:
 	best_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	best_badge.offset_right = -32
 	best_badge.offset_top = 32
-	ui.add_child(best_badge)
+	menu_layer_root.add_child(best_badge)
 	var best := VBoxContainer.new()
 	best.add_theme_constant_override("separation", 0)
 	best.add_child(UIStyle.label("SESSION BEST LAP", 13, false, UIStyle.MUTED))
@@ -195,7 +201,7 @@ func build_ui() -> void:
 	controls_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	controls_panel.offset_right = -32
 	controls_panel.offset_bottom = -24
-	ui.add_child(controls_panel)
+	menu_layer_root.add_child(controls_panel)
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 26)
 	controls_panel.add_child(controls)
@@ -209,6 +215,12 @@ func build_ui() -> void:
 		item.add_child(UIStyle.label(pair[1], 13, false, UIStyle.MUTED))
 		controls.add_child(item)
 
+	# Car showroom overlay (opened by clicking SELECT CAR)
+	car_select = CarSelect.new()
+	car_select.car_chosen.connect(set_car)
+	car_select.closed.connect(close_car_select)
+	ui.add_child(car_select)
+
 	# Slide and fade in
 	margin.modulate.a = 0.0
 	margin.position.x = -40.0
@@ -218,14 +230,14 @@ func build_ui() -> void:
 
 # Race rules, in a panel on the right: power-ups on or off, fuel on or off, and how often random
 # events are drawn (or never)
-func build_rules(ui: CanvasLayer) -> void:
+func build_rules(parent: Node) -> void:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 12, 18))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	panel.offset_right = -32
-	ui.add_child(panel)
+	parent.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 0)
 	panel.add_child(column)
@@ -286,6 +298,80 @@ func blurb_for(index: int) -> String:
 func set_car(index: int) -> void:
 	RaceSettings.car = index
 	(world.get_node("Vehicle") as Vehicle).use_car(index)
+	update_car_button()
+
+func open_car_select() -> void:
+	menu_layer_root.visible = false
+	car_select.open_panel(RaceSettings.car)
+
+func close_car_select() -> void:
+	menu_layer_root.visible = true
+	select_car_button.grab_focus()
+
+func build_car_button() -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(468, 56)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	btn.add_theme_stylebox_override("normal", UIStyle.box(Color(1, 1, 1, 0.07), 10, 0, Color(1, 1, 1, 0.24), 2))
+	btn.add_theme_stylebox_override("hover", UIStyle.box(Color(1, 1, 1, 0.15), 10, 0, UIStyle.YELLOW, 2))
+	btn.add_theme_stylebox_override("pressed", UIStyle.box(Color(1, 1, 1, 0.10), 10, 0, UIStyle.YELLOW, 2))
+	btn.add_theme_stylebox_override("focus", UIStyle.box(Color(1, 1, 1, 0.09), 10, 0, Color.WHITE, 3))
+
+	var inner := MarginContainer.new()
+	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inner.add_theme_constant_override("margin_left", 14)
+	inner.add_theme_constant_override("margin_right", 10)
+	inner.add_theme_constant_override("margin_top", 7)
+	inner.add_theme_constant_override("margin_bottom", 7)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(inner)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(row)
+
+	car_swatch = Panel.new()
+	car_swatch.custom_minimum_size = Vector2(10, 34)
+	car_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	car_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(car_swatch)
+
+	var info_col := VBoxContainer.new()
+	info_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	info_col.add_theme_constant_override("separation", -2)
+	info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(info_col)
+
+	car_name_label = UIStyle.label("", 20, true, Color.WHITE)
+	car_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_col.add_child(car_name_label)
+
+	car_sub_label = UIStyle.label("", 12, false, UIStyle.MUTED)
+	car_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_col.add_child(car_sub_label)
+
+	var pill := PanelContainer.new()
+	pill.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.YELLOW, 8, 8))
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(pill)
+
+	var pill_label := UIStyle.label("SELECT CAR  ›", 15, true, UIStyle.INK)
+	pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(pill_label)
+
+	return btn
+
+func update_car_button() -> void:
+	if car_name_label == null:
+		return
+	var info: Dictionary = RaceSettings.CARS[RaceSettings.car]
+	car_name_label.text = info["name"]
+	car_sub_label.text = info.get("subtitle", "")
+	var paint: Color = info.get("color", UIStyle.YELLOW)
+	car_swatch.add_theme_stylebox_override("panel", UIStyle.box(paint, 5, 0, Color(1, 1, 1, 0.35), 1))
 
 # A track with a fixed lap count (the GAUNTLET) shows only that count and greys out the rest. The
 # player's own choice is kept for the other tracks.
