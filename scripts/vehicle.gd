@@ -250,25 +250,31 @@ func set_render_layer(node: Node) -> void:
 
 func apply_livery() -> void:
 	if vehicle_body != null:
-		var source := vehicle_body.get_active_material(0) as StandardMaterial3D
-		if source != null:
-			paint_material = source.duplicate() as StandardMaterial3D
-			paint_material.albedo_color = paint_color
-			# Glossy lacquered paint
-			paint_material.roughness = 0.3
-			paint_material.metallic_specular = 0.6
-			paint_material.clearcoat_enabled = true
-			paint_material.clearcoat = 1.0
-			paint_material.clearcoat_roughness = 0.08
-			vehicle_body.set_surface_override_material(0, paint_material)
+		paint_material = apply_paint_to_body(vehicle_body, paint_color)
 	for side in ["NumberLeft", "NumberRight"]:
 		var label := get_node_or_null("Container/RallyKit/" + side) as Label3D
 		if label != null:
 			label.text = car_number
 
+static func apply_paint_to_body(body: MeshInstance3D, color: Color) -> StandardMaterial3D:
+	var source := body.get_active_material(0) as StandardMaterial3D
+	if source == null:
+		return null
+	var mat := source.duplicate() as StandardMaterial3D
+	mat.albedo_color = color
+	# Glossy lacquered paint
+	mat.roughness = 0.3
+	mat.metallic_specular = 0.6
+	mat.clearcoat_enabled = true
+	mat.clearcoat = 1.0
+	mat.clearcoat_roughness = 0.08
+	body.set_surface_override_material(0, mat)
+	return mat
+
 # Car choice: swap the model for another car's. 0 is the rally car the scene was built with,
 # 1 is the classic coupé (coupe-model.gd), and 2..7 are glTF car models with their own hero paint.
 
+const RALLY_PAINT := Color(1.0, 1.0, 1.0)
 const RALLY_NUMBER_POSITION := Vector3(0.753, 0.502, 0.08)
 const AMG_GT_PAINT := Color(0.58, 0.62, 0.68)
 const AMG_GT_NUMBER_POSITION := Vector3(0.812, 0.495, -0.02)
@@ -285,6 +291,48 @@ const FORMULA_NUMBER_POSITION := Vector3(0.624, 0.375, -0.04)
 var car_index: int = 0
 var scene_paint_color: Color
 
+static func create_car_spec(index: int, rally_paint: Color = RALLY_PAINT) -> Dictionary:
+	match index:
+		1:
+			return {"model": CoupeModel.build(), "paint": CoupeModel.PAINT, "number_position": CoupeModel.NUMBER_POSITION}
+		2:
+			return {"model": preload("res://models/vehicle-amg-gt.glb").instantiate(), "paint": AMG_GT_PAINT, "number_position": AMG_GT_NUMBER_POSITION}
+		3:
+			return {"model": preload("res://models/vehicle-911-gt3.glb").instantiate(), "paint": GT3_PAINT, "number_position": GT3_NUMBER_POSITION}
+		4:
+			return {"model": preload("res://models/vehicle-huracan.glb").instantiate(), "paint": HURACAN_PAINT, "number_position": HURACAN_NUMBER_POSITION}
+		5:
+			return {"model": preload("res://models/vehicle-gtr-r34.glb").instantiate(), "paint": GTR_PAINT, "number_position": GTR_NUMBER_POSITION}
+		6:
+			return {"model": preload("res://models/vehicle-mustang.glb").instantiate(), "paint": MUSTANG_PAINT, "number_position": MUSTANG_NUMBER_POSITION}
+		7:
+			return {"model": preload("res://models/vehicle-formula.glb").instantiate(), "paint": FORMULA_PAINT, "number_position": FORMULA_NUMBER_POSITION}
+		_:
+			return {"model": preload("res://models/vehicle-rally.glb").instantiate(), "paint": rally_paint, "number_position": RALLY_NUMBER_POSITION}
+
+# Standalone visual copy of a car (model + painted livery + door numbers), used by the showroom
+static func build_showcase_car(index: int, number_text: String = "1") -> Node3D:
+	var root := Node3D.new()
+	var spec: Dictionary = create_car_spec(index, RALLY_PAINT)
+	var model: Node3D = spec["model"]
+	model.name = "Model"
+	model.scale = Vector3.ONE * 0.72
+	root.add_child(model)
+	var body := model.get_node_or_null("body") as MeshInstance3D
+	if body != null:
+		apply_paint_to_body(body, spec["paint"])
+	var kit := preload("res://scenes/rally-kit.tscn").instantiate() as Node3D
+	kit.name = "RallyKit"
+	kit.scale = Vector3.ONE * 0.72
+	root.add_child(kit)
+	var number_position: Vector3 = spec["number_position"]
+	for side in ["NumberLeft", "NumberRight"]:
+		var label := kit.get_node_or_null(side) as Label3D
+		if label != null:
+			label.text = number_text
+			label.position = Vector3(signf(label.position.x) * number_position.x, number_position.y, number_position.z)
+	return root
+
 func use_car(index: int) -> void:
 	if index == car_index:
 		return
@@ -294,40 +342,10 @@ func use_car(index: int) -> void:
 	var old_model := vehicle_model.get_node("Model")
 	vehicle_model.remove_child(old_model)
 	old_model.queue_free()
-	var model: Node3D
-	var number_position := RALLY_NUMBER_POSITION
-	match index:
-		1:
-			model = CoupeModel.build()
-			paint_color = CoupeModel.PAINT
-			number_position = CoupeModel.NUMBER_POSITION
-		2:
-			model = preload("res://models/vehicle-amg-gt.glb").instantiate()
-			paint_color = AMG_GT_PAINT
-			number_position = AMG_GT_NUMBER_POSITION
-		3:
-			model = preload("res://models/vehicle-911-gt3.glb").instantiate()
-			paint_color = GT3_PAINT
-			number_position = GT3_NUMBER_POSITION
-		4:
-			model = preload("res://models/vehicle-huracan.glb").instantiate()
-			paint_color = HURACAN_PAINT
-			number_position = HURACAN_NUMBER_POSITION
-		5:
-			model = preload("res://models/vehicle-gtr-r34.glb").instantiate()
-			paint_color = GTR_PAINT
-			number_position = GTR_NUMBER_POSITION
-		6:
-			model = preload("res://models/vehicle-mustang.glb").instantiate()
-			paint_color = MUSTANG_PAINT
-			number_position = MUSTANG_NUMBER_POSITION
-		7:
-			model = preload("res://models/vehicle-formula.glb").instantiate()
-			paint_color = FORMULA_PAINT
-			number_position = FORMULA_NUMBER_POSITION
-		_:
-			model = preload("res://models/vehicle-rally.glb").instantiate()
-			paint_color = scene_paint_color
+	var spec: Dictionary = create_car_spec(index, scene_paint_color)
+	var model: Node3D = spec["model"]
+	paint_color = spec["paint"]
+	var number_position: Vector3 = spec["number_position"]
 	model.name = "Model"
 	model.scale = Vector3.ONE * 0.72
 	vehicle_model.add_child(model)
