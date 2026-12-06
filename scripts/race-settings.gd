@@ -4,8 +4,10 @@ extends RefCounted
 # Chosen in the menu and kept across scene changes
 
 enum Difficulty { EASY, MEDIUM, HARD }
+enum Mode { ARCADE, RACE }
 
 static var difficulty: Difficulty = Difficulty.MEDIUM
+static var mode: Mode = Mode.ARCADE
 
 const LAP_CHOICES: Array[int] = [1, 3, 5, 10]
 static var laps: int = 3
@@ -58,6 +60,15 @@ static var event_rate: int = 2
 
 static func event_interval() -> float:
 	return EVENT_RATES[event_rate]["interval"]
+
+static func is_arcade() -> bool:
+	return mode == Mode.ARCADE
+
+static func power_ups_enabled() -> bool:
+	return is_arcade() and power_ups
+
+static func active_event_interval() -> float:
+	return event_interval() if is_arcade() else 0.0
 
 # The player's car. The rival always drives the rally car.
 const CARS: Array[Dictionary] = [
@@ -122,9 +133,16 @@ static func format_time(seconds: float) -> String:
 #   aim_error:      how far, in world units, its line wanders from the road centre
 
 static func ai_settings() -> Dictionary:
+	var cfg: Dictionary
 	match difficulty:
 		Difficulty.EASY:
-			return {"max_throttle": 0.6, "steer_gain": 1.4, "corner_caution": 0.6, "aim_error": 2.5}
+			cfg = {"max_throttle": 0.6, "steer_gain": 1.4, "corner_caution": 0.6, "aim_error": 2.5}
 		Difficulty.HARD:
-			return {"max_throttle": 0.95, "steer_gain": 2.6, "corner_caution": 0.25, "aim_error": 0.3}
-	return {"max_throttle": 0.8, "steer_gain": 2.0, "corner_caution": 0.45, "aim_error": 1.0}
+			cfg = {"max_throttle": 0.95, "steer_gain": 2.6, "corner_caution": 0.25, "aim_error": 0.3}
+		_:
+			cfg = {"max_throttle": 0.8, "steer_gain": 2.0, "corner_caution": 0.45, "aim_error": 1.0}
+	if mode == Mode.RACE:
+		# Serious race mode: tighter racing line and slightly sharper pace
+		cfg["aim_error"] = float(cfg["aim_error"]) * 0.65
+		cfg["max_throttle"] = minf(float(cfg["max_throttle"]) + 0.03, 0.98)
+	return cfg

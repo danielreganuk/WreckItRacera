@@ -173,7 +173,8 @@ var waypoints := PackedVector3Array()
 var pit_waypoints := PackedVector3Array()   # the same, but through the pit lane
 
 var crews: Array = []                 # per box, the crew members (Node3D)
-var pad_material: StandardMaterial3D
+var pad_material: ShaderMaterial
+var _pad_scroll: float = 0.0
 var water_material: StandardMaterial3D
 var on_pad: Dictionary = {}
 var off_track: Dictionary = {}
@@ -628,20 +629,46 @@ func bridge_collision_section(i: int) -> PackedVector3Array:
 func curvy(i: int) -> bool:
 	return absf(tangents[loop_index(i - 4)].signed_angle_to(tangents[loop_index(i + 4)], Vector3.UP)) > 0.14
 
+func _surface_uv_code(surf: int) -> float:
+	match surf:
+		SURF_GRAVEL: return 0.25
+		SURF_SAND: return 0.50
+		SURF_SNOW: return 0.75
+		SURF_MUD: return 1.0
+	return 0.0
+
+func _theme_accent() -> Color:
+	return bridge_style.get("accent", YELLOW)
+
 func build_road() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var prev: PackedVector3Array = cross_section(count - 1, true)
+	var prev_off: PackedFloat32Array = offsets(count - 1)
 	for n in count:
 		var i0: int = loop_index(n - 1)
 		var cur: PackedVector3Array = cross_section(n, true)
+		var cur_off: PackedFloat32Array = offsets(n)
 		var on_bridge: bool = (bridge_h.size() == count and (bridge_h[i0] > 0.05 or bridge_h[n] > 0.05)) or not build_ground_mesh
 		var kerb: bool = kinds[n] == SURF_TARMAC and curvy(n)
 		var stripe: Color = KERB_RED if (n / 2) % 2 == 0 else KERB_WHITE
 		var k_start: int = 2 if on_bridge else 0
 		var k_end: int = 10 if on_bridge else prev.size() - 1
+		var w0: float = maxf(base_w[i0], 1.0)
+		var w1: float = maxf(base_w[n], 1.0)
+		var v0: float = float(n)
+		var v1: float = float(n + 1)
+		var meta0 := Vector2(_surface_uv_code(kinds[i0]), 1.0 if (bridge_h.size() == count and bridge_h[i0] > 0.1) else 0.0)
+		var meta1 := Vector2(_surface_uv_code(kinds[n]), 1.0 if (bridge_h.size() == count and bridge_h[n] > 0.1) else 0.0)
 		for k in range(k_start, k_end):
 			var quad := [prev[k], prev[k + 1], cur[k + 1], cur[k]]
+			var uvs := [
+				Vector2(prev_off[k] / w0, v0),
+				Vector2(prev_off[k + 1] / w0, v0),
+				Vector2(cur_off[k + 1] / w1, v1),
+				Vector2(cur_off[k] / w1, v1),
+			]
+			var metas := [meta0, meta0, meta1, meta1]
 			var colours := [palettes[i0][SECTION_COLOURS[k]], palettes[i0][SECTION_COLOURS[k + 1]],
 				palettes[n][SECTION_COLOURS[k + 1]], palettes[n][SECTION_COLOURS[k]]]
 			if kerb and (k == 2 or k == 9):
@@ -651,11 +678,13 @@ func build_road() -> void:
 				var local_bump: float = maxf(heights[n] - (bridge_h[n] if bridge_h.size() == count else 0.0), 0.0)
 				var raised: float = clampf(local_bump / 1.7, 0.0, 1.0)
 				st.set_color((colours[idx] as Color).darkened(0.4 * sqrt(raised)))
-				st.set_uv(Vector2(quad[idx].x, quad[idx].z) * 0.09)
+				st.set_uv(uvs[idx])
+				st.set_uv2(metas[idx])
 				st.add_vertex(quad[idx])
 		prev = cur
+		prev_off = cur_off
 	st.generate_normals()
-	add_mesh("Road", st, ground_material())
+	add_mesh("Road", st, road_material())
 
 # Elevated bridge architecture: solid girder underside, side parapet walls with accent stripes,
 # smart underpass-safe support piers, and themed overhead arches/gantries
@@ -765,11 +794,7 @@ func build_bridges() -> void:
 	add_mesh("Bridges", st, flat_material())
 	if has_glow:
 		glow_st.generate_normals()
-		var gmat := StandardMaterial3D.new()
-		gmat.vertex_color_use_as_albedo = true
-		gmat.vertex_color_is_srgb = true
-		gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		add_mesh("BridgeGlow", glow_st, gmat)
+		add_mesh("BridgeGlow", glow_st, TrackMaterials.glow_material())
 
 # True when a ground-level bridge pillar at `p` keeps well clear of any lower-level road segment
 func pillar_clear_of_underpass(p: Vector3) -> bool:
@@ -787,32 +812,14 @@ func pillar_clear_of_underpass(p: Vector3) -> bool:
 					return false
 	return true
 
-func ground_material() -> StandardMaterial3D:
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.08
-	noise.fractal_octaves = 3
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 1.0])
-	ramp.colors = PackedColorArray([Color(0.8, 0.8, 0.8), Color(1, 1, 1)])
-	var tex := NoiseTexture2D.new()
-	tex.noise = noise
-	tex.color_ramp = ramp
-	tex.seamless = true
-	tex.width = 256
-	tex.height = 256
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.albedo_texture = tex
-	mat.roughness = 1.0
-	return mat
+func road_material() -> Material:
+	return TrackMaterials.road_material(theme_id, _theme_accent())
 
-func flat_material() -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
-	return mat
+func ground_material() -> Material:
+	return TrackMaterials.terrain_material(theme_id, _theme_accent())
+
+func flat_material() -> Material:
+	return TrackMaterials.structure_material(theme_id, _theme_accent())
 
 func add_mesh(mesh_name: String, st: SurfaceTool, material: Material) -> MeshInstance3D:
 	var mesh_instance := MeshInstance3D.new()
@@ -1025,11 +1032,7 @@ func add_pit_wall(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3) -
 # Boost pads: glowing chevrons that scroll forwards. Water: a shiny rippling sheet across the road.
 
 func build_pads_and_water() -> void:
-	pad_material = StandardMaterial3D.new()
-	pad_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	pad_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	pad_material.albedo_texture = chevron_texture()
-	pad_material.disable_receive_shadows = true
+	pad_material = TrackMaterials.pad_material(chevron_texture())
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var any_pad := false
@@ -1116,7 +1119,8 @@ func chevron_texture() -> ImageTexture:
 
 func _process(delta: float) -> void:
 	if pad_material != null:
-		pad_material.uv1_offset.y = fposmod(pad_material.uv1_offset.y - delta * 1.6, 1.0)
+		_pad_scroll = fposmod(_pad_scroll - delta * 1.6, 1.0)
+		pad_material.set_shader_parameter("uv_offset", Vector2(0.0, _pad_scroll))
 	if water_material != null:
 		water_material.uv1_offset += Vector3(delta * 0.03, 0.0, delta * 0.02)
 	update_tumbleweeds(delta)

@@ -286,7 +286,7 @@ func finish_minigame() -> void:
 	var state: CarState = states[player]
 	var perfect: bool = results.count("PERFECT") == JOBS.size()
 	var sub: String = "%.2fs" % state.held_for
-	if perfect and RaceSettings.power_ups:
+	if perfect and RaceSettings.power_ups_enabled():
 		var bonus: int = PowerUps.random_kind()
 		player.items.append(bonus)
 		sub = "PERFECT STOP!  +" + PowerUps.item_name(bonus)

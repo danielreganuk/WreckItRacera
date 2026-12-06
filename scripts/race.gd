@@ -75,16 +75,17 @@ func _ready() -> void:
 	events = RaceEvents.new()
 	add_child(events)
 	events.setup(self, hud, player)
-	events.interval = RaceSettings.event_interval()
+	events.interval = RaceSettings.active_event_interval()
 
 	hud.show_gantry(false)
-	if RaceSettings.power_ups:
+	if RaceSettings.power_ups_enabled():
 		hud.show_slot_machine().finished.connect(on_slots_finished)
 	else:
 		hud.hide_items()
 		on_slots_finished([])
 
 	track = ai_vehicle.waypoints
+	setup_minimap()
 	finish_s = path_param(finish_line)
 	for car in vehicles():
 		car.controls_locked = true
@@ -266,6 +267,26 @@ func place_of(car: Vehicle) -> int:
 			place += 1
 	return place
 
+func setup_minimap() -> void:
+	var track_name: String = str(RaceSettings.TRACKS[RaceSettings.track].get("name", "TRACK"))
+	var pts := PackedVector2Array()
+	var bridges: Array = []
+	var closed: bool = sprint == null
+	var accent: Color = UIStyle.YELLOW
+	var track_node := get_node_or_null("Track")
+	if track_node is CircuitBuilder:
+		var cb := track_node as CircuitBuilder
+		if cb.path.size() >= 2:
+			var step: int = maxi(1, int(floor(float(cb.path.size()) / 180.0)))
+			for i in range(0, cb.path.size(), step):
+				pts.append(Vector2(cb.path[i].x, cb.path[i].z))
+			bridges = cb.bridge_spans
+			accent = cb.bridge_style.get("accent", UIStyle.YELLOW)
+	if pts.size() < 2 and track.size() >= 2:
+		for p in track:
+			pts.append(Vector2(p.x, p.z))
+	hud.setup_minimap(track_name, pts, closed, bridges, finish_line, accent)
+
 func update_hud() -> void:
 	hud.set_place(place_of(player), progress.size())
 	hud.set_lap(clampi(laps_done[player] + 1, 1, lap_limit), lap_limit)
@@ -276,6 +297,18 @@ func update_hud() -> void:
 	if RaceSettings.fuel:
 		hud.set_limiter(player.pit_limiter)
 		hud.set_fuel(player.fuel)
+	var markers: Array = []
+	for car in vehicles():
+		var pos3: Vector3 = car.get_vehicle_position()
+		var fwd3: Vector3 = car.car_axes()[0]
+		markers.append({
+			"pos": Vector2(pos3.x, pos3.z),
+			"dir": Vector2(fwd3.x, fwd3.z),
+			"is_player": car == player,
+			"color": car.paint_color,
+			"on_bridge": pos3.y > 2.2,
+		})
+	hud.set_minimap_cars(markers)
 
 # The player is going the wrong way when the car points back down the track
 func update_wrong_way(delta: float) -> void:
