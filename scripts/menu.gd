@@ -8,6 +8,13 @@ extends Node3D
 const DIFFICULTY_NAMES := ["EASY", "MEDIUM", "HARD"]
 
 var start_button: Button
+var select_track_button: Button
+var track_swatch: Panel
+var track_mini_map: TrackSelect.TrackMapPreview
+var track_name_label: Label
+var track_theme_label: Label
+var track_select: TrackSelect
+var _bg_track_index: int = -1
 var select_car_button: Button
 var car_swatch: Panel
 var car_name_label: Label
@@ -32,6 +39,7 @@ func _ready() -> void:
 func build_background() -> void:
 	if world != null:
 		world.queue_free()
+	_bg_track_index = RaceSettings.track
 	world = load(RaceSettings.track_scene()).instantiate()
 	world.set_script(null)   # scenery only: no race, lights or HUD
 	add_child(world)
@@ -100,18 +108,15 @@ func build_ui() -> void:
 	column.add_child(UIStyle.stripes(388, 6, 4))
 	column.add_child(spacer(16))
 
-	# Track
+	# Track: opens the full-screen track selector with live 3D preview & overhead track map
 	column.add_child(section_label("TRACK"))
-	var track_row := segment_row()
-	column.add_child(track_row)
-	var track_group := ButtonGroup.new()
-	for i in RaceSettings.TRACKS.size():
-		var button := segment_button(RaceSettings.TRACKS[i]["name"], 112, track_group)
-		button.add_theme_font_size_override("font_size", 16)
-		button.button_pressed = i == RaceSettings.track
-		button.pressed.connect(set_track.bind(i))
-		track_row.add_child(button)
-	track_blurb = UIStyle.label(blurb_for(RaceSettings.track), 15, false, UIStyle.MUTED)
+	select_track_button = build_track_button()
+	select_track_button.pressed.connect(open_track_select)
+	column.add_child(select_track_button)
+	update_track_button()
+	track_blurb = UIStyle.label(blurb_for(RaceSettings.track), 14, false, UIStyle.MUTED)
+	track_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	track_blurb.custom_minimum_size.x = 468
 	column.add_child(spacer(6))
 	column.add_child(track_blurb)
 	column.add_child(spacer(10))
@@ -215,6 +220,12 @@ func build_ui() -> void:
 		item.add_child(UIStyle.label(pair[1], 13, false, UIStyle.MUTED))
 		controls.add_child(item)
 
+	# Track selector overlay (opened by clicking SELECT TRACK)
+	track_select = TrackSelect.new()
+	track_select.track_chosen.connect(set_track)
+	track_select.closed.connect(close_track_select)
+	ui.add_child(track_select)
+
 	# Car showroom overlay (opened by clicking SELECT CAR)
 	car_select = CarSelect.new()
 	car_select.car_chosen.connect(set_car)
@@ -283,9 +294,102 @@ func set_track(index: int) -> void:
 		return
 	RaceSettings.track = index
 	track_blurb.text = blurb_for(index)
+	update_track_button()
 	update_best_badge()
 	update_lap_buttons()
-	build_background()
+	if track_select == null or not track_select.visible:
+		build_background()
+
+func open_track_select() -> void:
+	menu_layer_root.visible = false
+	track_select.open_panel(RaceSettings.track)
+
+func close_track_select() -> void:
+	menu_layer_root.visible = true
+	if _bg_track_index != RaceSettings.track:
+		build_background()
+	select_track_button.grab_focus()
+
+func build_track_button() -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(468, 66)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	btn.add_theme_stylebox_override("normal", UIStyle.box(Color(1, 1, 1, 0.07), 10, 0, Color(1, 1, 1, 0.24), 2))
+	btn.add_theme_stylebox_override("hover", UIStyle.box(Color(1, 1, 1, 0.15), 10, 0, UIStyle.YELLOW, 2))
+	btn.add_theme_stylebox_override("pressed", UIStyle.box(Color(1, 1, 1, 0.10), 10, 0, UIStyle.YELLOW, 2))
+	btn.add_theme_stylebox_override("focus", UIStyle.box(Color(1, 1, 1, 0.09), 10, 0, Color.WHITE, 3))
+
+	var inner := MarginContainer.new()
+	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inner.add_theme_constant_override("margin_left", 10)
+	inner.add_theme_constant_override("margin_right", 10)
+	inner.add_theme_constant_override("margin_top", 6)
+	inner.add_theme_constant_override("margin_bottom", 6)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(inner)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(row)
+
+	var map_box := PanelContainer.new()
+	map_box.custom_minimum_size = Vector2(68, 50)
+	map_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	map_box.add_theme_stylebox_override("panel", UIStyle.box(Color(0.03, 0.05, 0.09, 0.9), 6, 2, Color(1, 1, 1, 0.2), 1))
+	map_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(map_box)
+
+	track_mini_map = TrackSelect.TrackMapPreview.new()
+	track_mini_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	track_mini_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	track_mini_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_box.add_child(track_mini_map)
+
+	track_swatch = Panel.new()
+	track_swatch.custom_minimum_size = Vector2(6, 40)
+	track_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	track_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(track_swatch)
+
+	var info_col := VBoxContainer.new()
+	info_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	info_col.add_theme_constant_override("separation", -2)
+	info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(info_col)
+
+	track_name_label = UIStyle.label("", 19, true, Color.WHITE)
+	track_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_col.add_child(track_name_label)
+
+	track_theme_label = UIStyle.label("", 12, false, UIStyle.MUTED)
+	track_theme_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_col.add_child(track_theme_label)
+
+	var pill := PanelContainer.new()
+	pill.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.YELLOW, 8, 8))
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(pill)
+
+	var pill_label := UIStyle.label("SELECT TRACK  ›", 14, true, UIStyle.INK)
+	pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(pill_label)
+
+	return btn
+
+func update_track_button() -> void:
+	if track_name_label == null:
+		return
+	var info: Dictionary = RaceSettings.TRACKS[RaceSettings.track]
+	var prev: Dictionary = TrackCatalog.preview_for(info)
+	track_name_label.text = info["name"]
+	var suffix := " · BRIDGE" if prev.get("has_bridges", false) else ""
+	track_theme_label.text = "%s · %d M%s" % [str(prev.get("theme", "CIRCUIT")), int(prev.get("length_m", 0)), suffix]
+	var accent: Color = prev.get("accent", UIStyle.YELLOW)
+	track_swatch.add_theme_stylebox_override("panel", UIStyle.box(accent, 3, 0, Color(1, 1, 1, 0.35), 1))
+	track_mini_map.set_preview(prev, false, true)
 
 # The CUSTOM track's blurb is about the design it will race
 func blurb_for(index: int) -> String:
