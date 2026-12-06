@@ -1,8 +1,9 @@
 class_name RaceEvents
 extends Node
 
-# Random race events. From lights out, every INTERVAL seconds one is drawn at random, never the same
-# as the last one, and it hits every car on the track at once. Sometimes nothing happens.
+# Random race events. From lights out, every `interval` seconds (chosen in the menu, see
+# RaceSettings.EVENT_RATES) one is drawn at random, never the same as the last one, and it hits every
+# car on the track at once. Sometimes nothing happens. The race doesn't start it at all with events off.
 #
 #   U-TURN      every car spins round 180 and drives the wrong way for a moment
 #   MEGA BOOST  top speed x1.7, with exhaust flames and a wider camera
@@ -14,7 +15,7 @@ extends Node
 # The HUD shows the countdown to the next draw, shuffles the names just before it, then shows the
 # event that came up and how long it has left.
 
-const INTERVAL: float = 12.0
+var interval: float = 12.0
 const ROLL_TIME: float = 1.2    # how long the names shuffle before the draw
 
 enum Kind { NOTHING, UTURN, BOOST, NO_GRIP, AIR_STRIKE, NIGHTFALL, EARTHQUAKE }
@@ -48,7 +49,7 @@ var sun: DirectionalLight3D
 var environment: Environment
 
 var running: bool = false
-var countdown: float = INTERVAL
+var countdown: float = 12.0
 var active: Kind = Kind.NOTHING
 var active_left: float = 0.0
 var active_total: float = 0.0
@@ -92,7 +93,7 @@ func setup(race_node: Node3D, race_hud, player_car: Vehicle) -> void:
 # Called at lights out
 func start() -> void:
 	running = true
-	countdown = INTERVAL
+	countdown = interval
 	hud.show_event_panel()
 
 # Called when the player finishes: no more draws, and whatever is happening winds down
@@ -114,9 +115,9 @@ func _physics_process(delta: float) -> void:
 				var shown: Kind = randi_range(0, Kind.size() - 1) as Kind
 				hud.show_event_roll(INFO[shown]["name"], INFO[shown]["color"])
 		if countdown <= 0.0:
-			countdown += INTERVAL
+			countdown += interval
 			begin(draw())
-		hud.set_event_countdown(countdown, INTERVAL)
+		hud.set_event_countdown(countdown, interval)
 
 	if active_left > 0.0:
 		active_left -= delta

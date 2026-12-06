@@ -178,3 +178,37 @@ static func fwoosh() -> AudioStreamWAV:
 			s[i] = (b * 2.5 + crackle * 0.6) * minf(t / 0.02, 1.0) * exp(-t * 4.5)
 		_cache["fwoosh"] = to_wav(s)
 	return _cache["fwoosh"]
+
+# A pit crew's wheel gun: a hard, rattling burst of hammer blows
+static func wrench() -> AudioStreamWAV:
+	if not _cache.has("wrench"):
+		var duration: float = 0.38
+		var n: int = int(RATE * duration)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		var last: float = 0.0
+		for i in n:
+			var t: float = float(i) / RATE
+			var hammer: float = fposmod(t * 38.0, 1.0)   # 38 blows a second
+			var noise: float = randf_range(-1.0, 1.0)
+			var bright: float = noise - last
+			last = noise
+			var blow: float = exp(-hammer * 14.0)
+			var whine: float = sin(TAU * lerpf(900.0, 1300.0, t / duration) * t) * 0.25
+			s[i] = (bright * 0.8 * blow + whine) * minf(t / 0.01, 1.0) * minf((duration - t) / 0.06, 1.0)
+		_cache["wrench"] = to_wav(s)
+	return _cache["wrench"]
+
+# A fumble: a dull clank of dropped metal
+static func clank() -> AudioStreamWAV:
+	if not _cache.has("clank"):
+		var duration: float = 0.45
+		var n: int = int(RATE * duration)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			var t: float = float(i) / RATE
+			var ring: float = sin(TAU * 410.0 * t) + sin(TAU * 637.0 * t) * 0.7 + sin(TAU * 1123.0 * t) * 0.4
+			s[i] = (ring * exp(-t * 11.0) + randf_range(-1.0, 1.0) * exp(-t * 60.0)) * minf(t / 0.002, 1.0)
+		_cache["clank"] = to_wav(s)
+	return _cache["clank"]

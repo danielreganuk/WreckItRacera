@@ -4,8 +4,13 @@ extends Node3D
 # hands the player what it lands on, holds the cars on the grid until the F1-style start lights
 # go out, counts laps against the lap limit chosen in the menu, times the player's laps, tracks
 # race positions and shows the results when the player finishes. From lights out, a random event
-# (race-events.gd) is drawn every 12 seconds.
-# Press Escape during a race to go back to the menu.
+# (race-events.gd) is drawn every so often.
+# The menu's rules decide which of these happen: power-ups (the slot machine) on or off, how often
+# events come up (or never), and whether cars burn fuel. With fuel on, a track with a pit lane gets
+# pit stops (pit-stop.gd); any other track gets fuel cans to drive through (fuel-can.gd).
+# On a straight sprint strip (strip-builder.gd) there is no loop: progress is how far down the strip a
+# car is, and the race is always one lap, start line to finish line.
+# Press Escape during a race to go back to the menu (or to the track builder, when racing from it).
 
 const LIGHT_INTERVAL: float = 0.9          # a new pair of lights every this many seconds
 const LIGHTS_OUT_DELAY := Vector2(0.5, 1.6) # random hold with all five lit, like F1
@@ -42,7 +47,9 @@ var last_lap: float = 0.0
 var finish_order: Array[Vehicle] = []
 var player_finished: bool = false
 
+var sprint: StripBuilder = null  # set on a straight, one-lap track
 var events: RaceEvents
+var pit_stop: PitStop
 var wrong_way_for: float = 0.0   # how long the player has been facing back down the track
 
 func _ready() -> void:
@@ -51,13 +58,14 @@ func _ready() -> void:
 	ai_vehicle.ai_steer_gain = settings["steer_gain"]
 	ai_vehicle.ai_corner_caution = settings["corner_caution"]
 	ai_vehicle.ai_aim_error = settings["aim_error"]
-	lap_limit = RaceSettings.laps
+	sprint = get_tree().get_first_node_in_group("sprint_track") as StripBuilder
+	lap_limit = 1 if sprint != null else RaceSettings.laps
 	player.use_car(RaceSettings.car)
 
 	hud = preload("res://scripts/race-hud.gd").new()
 	add_child(hud)
 	hud.restart_pressed.connect(func(): get_tree().reload_current_scene())
-	hud.menu_pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/menu.tscn"))
+	hud.menu_pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.back_scene))
 
 	beep_player = AudioStreamPlayer.new()
 	add_child(beep_player)
@@ -67,9 +75,14 @@ func _ready() -> void:
 	events = RaceEvents.new()
 	add_child(events)
 	events.setup(self, hud, player)
+	events.interval = RaceSettings.event_interval()
 
 	hud.show_gantry(false)
-	hud.show_slot_machine().finished.connect(on_slots_finished)
+	if RaceSettings.power_ups:
+		hud.show_slot_machine().finished.connect(on_slots_finished)
+	else:
+		hud.hide_items()
+		on_slots_finished([])
 
 	track = ai_vehicle.waypoints
 	finish_s = path_param(finish_line)
@@ -78,12 +91,36 @@ func _ready() -> void:
 		var s := path_param(car.sphere.global_position)
 		last_s[car] = s
 		progress[car] = wrapf(s - finish_s, -track.size() / 2.0, track.size() / 2.0)
+		if sprint != null:
+			progress[car] = sprint.progress_at(car.sphere.global_position) * track.size()
 		laps_done[car] = 0
 		car.burned.connect(func(attacker: Vehicle): on_burned(car, attacker))
 		car.slipped.connect(func(dropper: Vehicle): on_slipped(car, dropper))
 
+	setup_fuel()
+
 	lights_out_at = LIGHT_INTERVAL * 5 + randf_range(LIGHTS_OUT_DELAY.x, LIGHTS_OUT_DELAY.y)
 	update_hud()
+
+# Fuel on: every car burns it; refill in the pits, or from cans where there are none
+func setup_fuel() -> void:
+	if not RaceSettings.fuel:
+		return
+	var pit_track := get_tree().get_first_node_in_group("pit_lane") as CircuitBuilder
+	for car in vehicles():
+		car.fuel_enabled = true
+	hud.show_fuel(pit_track != null)
+	player.ran_dry.connect(func():
+		hud.show_toast("OUT OF FUEL!", "Limp to the pits" if pit_track != null else "Find a fuel can", UIStyle.RED))
+	if pit_track != null:
+		pit_stop = PitStop.new()
+		add_child(pit_stop)
+		pit_stop.setup(self, hud, pit_track, player)
+	else:
+		for can in FuelCan.scatter(self, track):
+			can.collected.connect(func(car: Vehicle):
+				if car == player:
+					hud.show_toast("+FUEL", "", Color(1.0, 0.4, 0.25)))
 
 func vehicles() -> Array[Vehicle]:
 	var list: Array[Vehicle] = []
@@ -135,7 +172,8 @@ func run_start_lights(delta: float) -> void:
 		play_beep(beep_go)
 		for car in vehicles():
 			car.controls_locked = false
-		events.start()
+		if events.interval > 0.0:
+			events.start()
 
 # Positions and laps
 
@@ -162,9 +200,13 @@ func update_progress() -> void:
 		return
 	var n: int = track.size()
 	for car in vehicles():
-		var s := path_param(car.sphere.global_position)
-		progress[car] += wrapf(s - last_s[car], -n / 2.0, n / 2.0)
-		last_s[car] = s
+		if sprint != null:
+			# Down the strip, scaled so the finish line is one lap
+			progress[car] = sprint.progress_at(car.sphere.global_position) * n
+		else:
+			var s := path_param(car.sphere.global_position)
+			progress[car] += wrapf(s - last_s[car], -n / 2.0, n / 2.0)
+			last_s[car] = s
 		# A lap counts once, the first time the car gets past the line going forwards
 		var done: int = int(floor(progress[car] / n))
 		if racing and done > laps_done[car]:
@@ -198,7 +240,7 @@ func finish_race() -> void:
 	var previous: float = RaceSettings.best_lap_for(scene_file_path)
 	var new_record: bool = previous == 0.0 or best_lap < previous
 	if new_record:
-		RaceSettings.best_laps[scene_file_path] = best_lap
+		RaceSettings.best_laps[RaceSettings.lap_key(scene_file_path)] = best_lap
 	var place: int = finish_order.find(player) + 1
 	hud.show_toast("FINISH", "")
 	get_tree().create_timer(1.2).timeout.connect(func():
@@ -220,15 +262,22 @@ func update_hud() -> void:
 	hud.set_times(current, best_lap, last_lap)
 	hud.set_items(player.items, player.item_index, player.can_use_item())
 	hud.set_wrong_way(wrong_way_for > 0.6)
+	if RaceSettings.fuel:
+		hud.set_limiter(player.pit_limiter)
+		hud.set_fuel(player.fuel)
 
 # The player is going the wrong way when the car points back down the track
 func update_wrong_way(delta: float) -> void:
 	if not racing or player_finished or track.size() < 2:
 		wrong_way_for = 0.0
 		return
-	var n: int = track.size()
-	var i: int = int(last_s[player]) % n
-	var along: Vector3 = track[(i + 1) % n] - track[i]
+	var along: Vector3
+	if sprint != null:
+		along = sprint.forward()
+	else:
+		var n: int = track.size()
+		var i: int = int(last_s[player]) % n
+		along = track[(i + 1) % n] - track[i]
 	along.y = 0.0
 	var facing: float = player.car_axes()[0].dot(along.normalized())
 	wrong_way_for = wrong_way_for + delta if facing < -0.4 else 0.0
@@ -257,4 +306,4 @@ func play_beep(stream: AudioStreamWAV) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		get_tree().change_scene_to_file("res://scenes/menu.tscn")
+		get_tree().change_scene_to_file(RaceSettings.back_scene)

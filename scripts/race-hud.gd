@@ -6,6 +6,7 @@ extends CanvasLayer
 #   top right     lap timer (current, best, last)
 #   centre        short pop-ups (lap times, events), WRONG WAY, and the results screen
 #   bottom right  power-ups: the selected one, the rest in line, and how many are left
+#   under the lap  fuel, with fuel on: the gauge, and a line for warnings and the pit limiter
 
 signal restart_pressed
 signal menu_pressed
@@ -40,6 +41,14 @@ var event_sub_left: float = 0.0
 var flash: ColorRect
 var event_chip_style: StyleBoxFlat
 var wrong_way: Label
+var fuel_box: VBoxContainer
+var fuel_bar: Bar
+var fuel_label: Label
+var fuel_status: Label
+var has_pits: bool = false
+var pit_call: bool = false
+var pit_note: String = ""
+var limiter: bool = false
 
 # A thin rounded progress bar
 class Bar extends Control:
@@ -147,6 +156,7 @@ func _ready() -> void:
 	build_item_panel()
 	build_event_panel()
 	build_wrong_way()
+	build_fuel()
 
 # Position and lap, top left
 
@@ -182,6 +192,78 @@ static func ordinal(n: int) -> String:
 			2: suffix = "nd"
 			3: suffix = "rd"
 	return "%d%s" % [n, suffix]
+
+# Fuel, under the lap counter
+
+func build_fuel() -> void:
+	fuel_box = VBoxContainer.new()
+	fuel_box.position = Vector2(30, 140)
+	fuel_box.add_theme_constant_override("separation", 2)
+	fuel_box.visible = false
+	add_child(fuel_box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	fuel_box.add_child(row)
+	row.add_child(UIStyle.label("FUEL", 18, true, Color.WHITE, 8))
+	fuel_bar = Bar.new()
+	fuel_bar.custom_minimum_size = Vector2(170, 12)
+	fuel_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(fuel_bar)
+	fuel_label = UIStyle.label("100%", 18, true, Color.WHITE, 8)
+	fuel_label.custom_minimum_size.x = 56
+	row.add_child(fuel_label)
+	fuel_status = UIStyle.label("", 20, true, UIStyle.YELLOW, 8)
+	fuel_box.add_child(fuel_status)
+
+# with_pits: the track has a pit lane (otherwise fuel comes from cans)
+func show_fuel(with_pits: bool) -> void:
+	has_pits = with_pits
+	fuel_box.visible = true
+
+# Told as the player comes down to the pit entry: the fuel won't last the race
+func set_pit_call(on: bool) -> void:
+	pit_call = on
+
+# A note about the pits, such as the rival stopping; empty for none
+func set_pit_note(text: String) -> void:
+	pit_note = text
+
+func set_limiter(on: bool) -> void:
+	limiter = on
+
+func set_fuel(amount: float) -> void:
+	var low: bool = amount < 0.2
+	var blink: bool = fmod(Time.get_ticks_msec() / 1000.0, 0.6) < 0.4
+	var colour: Color = UIStyle.RED if low else (UIStyle.YELLOW if amount < 0.4 else Color(0.35, 0.9, 0.45))
+	fuel_bar.set_value(amount, colour)
+	fuel_label.text = "%d%%" % int(ceil(amount * 100.0))
+	fuel_label.add_theme_color_override("font_color", UIStyle.RED if low else Color.WHITE)
+	var status: String = ""
+	var status_colour: Color = UIStyle.YELLOW
+	var flashing: bool = false
+	if amount <= 0.0:
+		status = "OUT OF FUEL!"
+		status_colour = UIStyle.RED
+		flashing = true
+	elif limiter:
+		status = "PIT LIMITER"
+		status_colour = UIStyle.SKY
+	elif pit_call:
+		status = "BOX THIS LAP!"
+		flashing = true
+	elif low:
+		status = "LOW FUEL - " + ("PIT SOON" if has_pits else "GRAB A CAN")
+		status_colour = UIStyle.RED
+	elif pit_note != "":
+		status = pit_note
+		status_colour = UIStyle.MUTED
+	fuel_status.text = status
+	fuel_status.add_theme_color_override("font_color", status_colour)
+	fuel_status.modulate.a = 0.25 if flashing and not blink else 1.0
+
+# With power-ups off there is nothing to show in the corner
+func hide_items() -> void:
+	item_badge.visible = false
 
 # Start lights: five pods of two lights on a black gantry
 
@@ -506,7 +588,7 @@ func show_results(place: int, total: int, race_time: float, best_lap: float, new
 	again.pressed.connect(func(): restart_pressed.emit())
 	buttons.add_child(again)
 	var menu := Button.new()
-	menu.text = "MENU"
+	menu.text = "BUILDER" if RaceSettings.back_scene == RaceSettings.BUILDER_SCENE else "MENU"
 	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UIStyle.style_button(menu, false, 22)
 	menu.pressed.connect(func(): menu_pressed.emit())

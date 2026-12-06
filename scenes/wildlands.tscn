@@ -1,0 +1,71 @@
+[gd_scene format=3]
+
+[ext_resource type="Environment" uid="uid://c3bs0wfxpri8g" path="res://scenes/main-environment.tres" id="1_env"]
+[ext_resource type="Script" uid="uid://b24bstassw26s" path="res://scripts/view.gd" id="2_view"]
+[ext_resource type="PackedScene" uid="uid://badoy1c127yhf" path="res://scenes/vehicle.tscn" id="3_vehicle"]
+[ext_resource type="Script" path="res://scripts/race.gd" id="4_race"]
+[ext_resource type="Script" path="res://scripts/circuit-builder.gd" id="5_circuit"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
+size = Vector3(270, 2, 260)
+
+[node name="Wildlands" type="Node3D"]
+script = ExtResource("4_race")
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = ExtResource("1_env")
+
+[node name="Plane" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 54, -1, -13)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Plane"]
+shape = SubResource("BoxShape3D_floor")
+
+[node name="View" type="Node3D" parent="." node_paths=PackedStringArray("target")]
+transform = Transform3D(0.707107, -0.40558, 0.579228, 0, 0.819152, 0.573576, -0.707107, -0.40558, 0.579228, 2, 0, -16)
+script = ExtResource("2_view")
+target = NodePath("../Vehicle")
+
+[node name="Camera" type="Camera3D" parent="View"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 16)
+current = true
+fov = 40.0
+far = 75.0
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.422618, -0.694272, 0.582564, 0, 0.642788, 0.766044, -0.906308, 0.323744, -0.271654, 0, 0, 0)
+shadow_enabled = true
+shadow_bias = 0.2
+shadow_normal_bias = 1.0
+shadow_opacity = 0.75
+directional_shadow_mode = 0
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 30.0
+directional_shadow_pancake_size = 2.0
+sky_mode = 1
+
+[node name="Track" type="Node3D" parent="." node_paths=PackedStringArray("ai_vehicle", "player_vehicle", "view")]
+script = ExtResource("5_circuit")
+ai_vehicle = NodePath("../AIVehicle")
+player_vehicle = NodePath("../Vehicle")
+view = NodePath("../View")
+points = PackedVector2Array(0, -38.25, 0, -17, 0, 4.25, 0, 25.5, 2.55, 44.2, 13.6, 56.1, 28.9, 59.5, 47.6, 59.5, 64.6, 60.35, 81.6, 59.5, 96.05, 54.4, 102.85, 42.5, 102.85, 28.9, 105.4, 15.3, 110.5, 3.4, 105.4, -10.2, 96.9, -20.4, 98.6, -30.6, 107.1, -39.1, 108.8, -51, 100.3, -60.35, 86.7, -59.5, 71.4, -62.9, 56.1, -71.4, 39.1, -73.1, 22.1, -78.2, 6.8, -82.45, -10.2, -79.05, -18.7, -68, -11.9, -52.7)
+sections = PackedVector4Array(0, -17, 0, 5.5, 59.5, 60.35, 2, 5, 96.9, -20.4, 3, 5.5, 71.4, -62.9, 4, 4.6, 22.1, -78.2, 1, 4.6, -15.3, -59.5, 0, 5.5)
+finish_point = Vector2(0, -12.75)
+grid_point = Vector2(0, -19.55)
+kickers = PackedVector4Array(102.85, 34, 1.7, 9, 8.5, -82.45, 1.1, 6)
+whoops = PackedVector4Array(66.3, 60.35, 0.42, 4)
+boost_pads = PackedVector2Array(34, 59.5, 44.2, 59.5, 88.4, -59.5, -7.65, -47.6)
+fords = PackedVector3Array(37.4, -73.1, 10)
+pit_entry = Vector2(0, -34.85)
+pit_exit = Vector2(0, 34)
+pit_side = -1.0
+
+[node name="Vehicle" parent="." instance=ExtResource("3_vehicle")]
+paint_color = Color(1, 1, 1, 1)
+car_number = "1"
+
+[node name="AIVehicle" parent="." instance=ExtResource("3_vehicle")]
+ai_controlled = true
+paint_color = Color(0.7, 0.82, 1, 1)
+car_number = "2"

@@ -101,22 +101,68 @@ var rope_mesh: MeshInstance3D
 var ghost_with: Vehicle = null
 var ghost_time: float = 0.0
 
-# Gravel: a little slower and looser than tarmac, and the wheels throw up soil and dust
+# Off-road surfaces. The track says what the car is driving on (see update_surface): tarmac, or one of
+# the loose surfaces below. Each has its own top speed and grip, and the wheels throw up its own muck.
 
-const GRAVEL_SPEED: float = 0.92   # top speed on gravel, as a share of tarmac top speed
-const GRAVEL_STEER: float = 1.12   # the tail steps out a little more
+enum Surface { TARMAC, GRAVEL, SAND, SNOW, MUD, WATER }
+
 const SOIL_LIGHT := Color(0.84, 0.62, 0.44)
 const SOIL_DARK := Color(0.42, 0.27, 0.17)
 const DUST := Color(0.88, 0.76, 0.62, 0.6)
 
-var gravel_stage: Node = null
+#   speed   top speed, as a share of tarmac top speed
+#   steer   steering multiplier: more and the tail steps out more
+#   damp    tyre bite (tarmac is DRIVE_DAMP); lower and the car keeps sliding the way it was going
+#   dark, light, dust   the colours of the clods flicked up and of the cloud left hanging behind
+const SURFACES := {
+	Surface.GRAVEL: {"speed": 0.92, "steer": 1.12, "damp": 4.0, "dark": SOIL_DARK, "light": SOIL_LIGHT, "dust": DUST},
+	Surface.SAND: {"speed": 0.86, "steer": 1.05, "damp": 3.0,
+		"dark": Color(0.76, 0.56, 0.32), "light": Color(0.98, 0.86, 0.6), "dust": Color(0.96, 0.84, 0.62, 0.65)},
+	Surface.SNOW: {"speed": 1.0, "steer": 1.3, "damp": 1.4,
+		"dark": Color(0.74, 0.84, 0.96), "light": Color(1, 1, 1), "dust": Color(0.95, 0.97, 1.0, 0.7)},
+	Surface.MUD: {"speed": 0.7, "steer": 0.95, "damp": 3.2,
+		"dark": Color(0.18, 0.11, 0.05), "light": Color(0.38, 0.25, 0.13), "dust": Color(0.42, 0.31, 0.2, 0.45)},
+	Surface.WATER: {"speed": 0.8, "steer": 1.0, "damp": 2.6,
+		"dark": Color(0.5, 0.72, 0.95), "light": Color(0.92, 0.97, 1.0), "dust": Color(0.85, 0.93, 1.0, 0.6)},
+}
+
+var gravel_stage: Node = null      # the track's surface map (the "gravel_stage" group), if it has one
 var gravel_checked: bool = false
-var on_gravel: bool = false
+var surface: int = Surface.TARMAC
+var off_road: bool = false         # on any surface but tarmac
 var air_time: float = 0.0
 var clods: Array[GPUParticles3D] = []
 var dust: GPUParticles3D
 var landing_puff: GPUParticles3D
+var clod_process: ParticleProcessMaterial
+var dust_process: ParticleProcessMaterial
+var puff_process: ParticleProcessMaterial
 var shake_phase: float = randf() * 100.0
+
+static var _muck_ramps: Dictionary = {}   # surface -> clod colour ramp, shared by all cars
+
+# Fuel, when the race turns it on (RaceSettings.fuel). The tank drains with the throttle, faster on a
+# boost, and lasts FUEL_TANK_TIME seconds flat out. Run it dry and the engine sputters: the car crawls
+# along until it reaches the pits or a fuel can. Nitro has its own bottle and still works.
+
+signal ran_dry
+
+const FUEL_TANK_TIME: float = 135.0
+const FUEL_IDLE: float = 0.2            # burn with the engine just ticking over, as a share of flat out
+const OUT_OF_FUEL_SPEED: float = 0.3    # throttle limit with an empty tank
+
+var fuel_enabled: bool = false
+var fuel: float = 1.0
+
+# Pit lane speed limiter, switched on by the pit lane (pit-stop.gd)
+const PIT_LIMIT: float = 0.55
+var pit_limiter: bool = false
+
+# Boost pads on the track: a shove and a short burst past top speed
+const PAD_TIME: float = 0.9
+const PAD_BOOST: float = 1.75
+const PAD_KICK: float = 4.0
+var pad_time: float = 0.0
 
 # Random race events (see race-events.gd): each one sets a timer here and the car does the rest
 
@@ -286,13 +332,15 @@ func _physics_process(delta):
 
 	update_events(delta)
 
+	update_fuel(delta)
+
 	var direction = sign(linear_speed)
 	if direction == 0: direction = sign(input.z) if abs(input.z) > 0.1 else 1
 
 	var steering_grip = clamp(abs(linear_speed), 0.2, 1.0)
 
 	var target_angular = -input.x * steering_grip * 4 * direction
-	if on_gravel: target_angular *= GRAVEL_STEER
+	if off_road: target_angular *= SURFACES[surface]["steer"]
 	if loose_time > 0.0: target_angular *= LOOSE_STEER
 	angular_speed = lerp(angular_speed, target_angular, delta * 4)
 
@@ -357,19 +405,29 @@ func handle_input(delta):
 		else:
 			input.x = Input.get_axis("left", "right")
 			input.z = Input.get_axis("back", "forward")
-		if on_gravel:
-			input.z *= GRAVEL_SPEED
+		if off_road:
+			input.z *= SURFACES[surface]["speed"]
 		if boost_time > 0.0 and input.z > 0.0:
 			input.z *= BOOST
+		if fuel_enabled and fuel <= 0.0:
+			input.z = clampf(input.z, -OUT_OF_FUEL_SPEED, OUT_OF_FUEL_SPEED)
+		if pad_time > 0.0 and input.z > -0.1:
+			input.z = maxf(input.z, PAD_BOOST)
 		if nitro_time > 0.0:
 			input.z = NITRO_BOOST
+		if pit_limiter:
+			input.z = clampf(input.z, -PIT_LIMIT, PIT_LIMIT)
 	# During and just after a U-turn the car drives itself, the wrong way
 	if (uturn_left > 0.0 or wrong_way_time > 0.0) and not controls_locked:
 		input = Vector3(0.0, 0.0, 0.8)
 
-	# On ice the sphere keeps rolling the old way for longer. The drive is scaled with the damping so
-	# top speed stays the same and only the grip changes.
-	var damp: float = LOOSE_DAMP if loose_time > 0.0 else DRIVE_DAMP
+	# With no grip (and on ice) the sphere keeps rolling the old way for longer. The drive is scaled
+	# with the damping so top speed stays the same and only the grip changes.
+	var damp: float = DRIVE_DAMP
+	if off_road:
+		damp = SURFACES[surface]["damp"]
+	if loose_time > 0.0:
+		damp = minf(damp, LOOSE_DAMP)
 	sphere.angular_damp = damp
 	sphere.angular_velocity += vehicle_model.get_global_transform().basis.x * (linear_speed * 100 * damp / DRIVE_DAMP) * delta
 
@@ -427,8 +485,8 @@ func effect_body(delta):
 
 		vehicle_body.position = vehicle_body.position.lerp(Vector3(0, 0.2, 0), delta * 5)
 
-		# Gravel rattles the body, more the faster the car goes
-		if on_gravel and raycast.is_colliding():
+		# Loose ground rattles the body, more the faster the car goes
+		if off_road and raycast.is_colliding():
 			var t: float = Time.get_ticks_msec() * 0.001 + shake_phase
 			var k: float = clampf(absf(linear_speed), 0.0, 1.0)
 			vehicle_body.rotation.x += (sin(t * 31.0) * 0.6 + sin(t * 53.0) * 0.4) * 0.012 * k
@@ -814,11 +872,17 @@ func effect_engine(delta):
 	var throttle_factor = clamp(abs(input.z), 0.0, 1.0)
 
 	var target_volume = remap(speed_factor + (throttle_factor * 0.5), 0.0, 1.5, -15.0, -5.0)
-	engine_sound.volume_db = lerp(engine_sound.volume_db, target_volume, delta * 5.0)
 
 	var target_pitch = remap(speed_factor, 0.0, 1.0, 0.5, 3)
 	if throttle_factor > 0.1: target_pitch += 0.2
 
+	# An empty tank coughs and splutters
+	if out_of_fuel() and throttle_factor > 0.1:
+		target_pitch *= 0.8
+		if randf() < 0.25:
+			target_volume -= randf_range(6.0, 14.0)
+
+	engine_sound.volume_db = lerp(engine_sound.volume_db, target_volume, delta * 5.0)
 	engine_sound.pitch_scale = lerp(engine_sound.pitch_scale, target_pitch, delta * 2.0)
 
 # Show trails (and play skid sound)
@@ -833,13 +897,13 @@ func effect_trails():
 			drift_intensity += (1.0 - absf(ground_velocity.normalized().dot(car_axes()[0]))) * 2.0
 	var should_emit = drift_intensity > 0.25
 
-	# On gravel the dust replaces the tyre smoke
-	if trail_left != null: trail_left.emitting = should_emit and not on_gravel
-	if trail_right != null: trail_right.emitting = should_emit and not on_gravel
+	# Off the tarmac the dust replaces the tyre smoke
+	if trail_left != null: trail_left.emitting = should_emit and not off_road
+	if trail_right != null: trail_right.emitting = should_emit and not off_road
 
 	var target_volume = -80.0
 	var target_pitch: float = clamp(abs(linear_speed), 1.0, 3.0)
-	if on_gravel and raycast.is_colliding():
+	if off_road and raycast.is_colliding():
 		# A low crunch that grows with speed and sliding
 		var crunch: float = clampf(absf(linear_speed) + drift_intensity * 0.5, 0.0, 1.5)
 		target_volume = remap(crunch, 0.0, 1.5, -30.0, -6.0)
@@ -849,11 +913,12 @@ func effect_trails():
 	screech_sound.pitch_scale = lerp(screech_sound.pitch_scale, target_pitch, 0.1)
 	screech_sound.volume_db = lerp(screech_sound.volume_db, target_volume, 10.0 * get_physics_process_delta_time())
 
-# Gravel
+# Off-road
 #
-# A track with a gravel stage has a StageBuilder in the "gravel_stage" group; it says where the
-# gravel is. On gravel the rear wheels throw soil clods up behind the car, a dust cloud trails
-# behind it, and landing a jump throws up a big puff.
+# A track with loose surfaces has a node in the "gravel_stage" group that says where they are: a
+# StageBuilder only knows gravel (is_gravel), a CircuitBuilder knows every kind (surface_at). Off the
+# tarmac the rear wheels throw clods up behind the car, a cloud trails behind it, and landing a jump
+# throws up a big puff, all in the colours of the ground.
 
 func update_surface() -> void:
 	if not gravel_checked:
@@ -862,7 +927,33 @@ func update_surface() -> void:
 		for node in get_tree().get_nodes_in_group("gravel_stage"):
 			if node.owner == owner:
 				gravel_stage = node
-	on_gravel = is_instance_valid(gravel_stage) and gravel_stage.is_gravel(sphere.global_position)
+	var now: int = Surface.TARMAC
+	if is_instance_valid(gravel_stage):
+		if gravel_stage.has_method("surface_at"):
+			now = gravel_stage.surface_at(sphere.global_position)
+		elif gravel_stage.is_gravel(sphere.global_position):
+			now = Surface.GRAVEL
+	if now != surface:
+		surface = now
+		off_road = surface != Surface.TARMAC
+		if off_road:
+			set_muck_colours(surface)
+
+# Clods, dust and landing puffs in the colours of this surface
+func set_muck_colours(kind: int) -> void:
+	var info: Dictionary = SURFACES[kind]
+	if not _muck_ramps.has(kind):
+		var soil := Gradient.new()
+		soil.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		soil.colors = PackedColorArray([info["dark"], info["dark"].lerp(info["light"], 0.5), info["light"]])
+		var ramp := GradientTexture1D.new()
+		ramp.gradient = soil
+		_muck_ramps[kind] = ramp
+	clod_process.color_initial_ramp = _muck_ramps[kind]
+	dust_process.color = info["dust"]
+	var puff: Color = info["dust"]
+	puff.a = minf(puff.a + 0.2, 1.0)
+	puff_process.color = puff
 
 func make_gravel_effects() -> void:
 	# Clods: little tumbling chunks of soil flicked up and back off each rear tyre
@@ -872,7 +963,7 @@ func make_gravel_effects() -> void:
 	var soil_ramp := GradientTexture1D.new()
 	soil_ramp.gradient = soil
 
-	var clod_process := ParticleProcessMaterial.new()
+	clod_process = ParticleProcessMaterial.new()
 	clod_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	clod_process.emission_box_extents = Vector3(0.12, 0.02, 0.06)
 	clod_process.direction = Vector3(0, 1.0, -1)
@@ -940,7 +1031,7 @@ func make_gravel_effects() -> void:
 	var fade_texture := CurveTexture.new()
 	fade_texture.curve = fade
 
-	var dust_process := ParticleProcessMaterial.new()
+	dust_process = ParticleProcessMaterial.new()
 	dust_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	dust_process.emission_box_extents = Vector3(0.6, 0.05, 0.1)
 	dust_process.direction = Vector3(0, 0.6, -1)
@@ -972,7 +1063,7 @@ func make_gravel_effects() -> void:
 	vehicle_model.add_child(dust)
 
 	# Landing a jump: one burst of dust and soil out to all sides
-	var puff_process := dust_process.duplicate() as ParticleProcessMaterial
+	puff_process = dust_process.duplicate() as ParticleProcessMaterial
 	puff_process.emission_box_extents = Vector3(0.8, 0.05, 1.1)
 	puff_process.direction = Vector3(0, 0.25, 0)
 	puff_process.spread = 180.0
@@ -1002,13 +1093,13 @@ func effect_gravel(delta: float) -> void:
 	if not grounded:
 		air_time += delta
 	else:
-		if air_time > 0.25 and on_gravel:
+		if air_time > 0.25 and off_road:
 			landing_puff.restart()
 		air_time = 0.0
 
 	var ground_speed: float = Vector2(sphere.linear_velocity.x, sphere.linear_velocity.z).length()
 	var slide: float = absf(linear_speed - acceleration) + absf(calculated_lean) * 2.0
-	var active: bool = on_gravel and grounded and ground_speed > 1.0
+	var active: bool = off_road and grounded and ground_speed > 1.0
 	# More soil when fast, when sliding, and when spinning the wheels away from a standstill
 	var intensity: float = clampf(ground_speed / 10.0, 0.0, 1.0) * 0.65 + clampf(slide, 0.0, 1.0) * 0.45
 	if input.z > 0.5 and ground_speed < 5.0:
@@ -1125,7 +1216,8 @@ func update_events(delta: float) -> void:
 		uturn_left -= step
 		if uturn_left <= 0.0:
 			wrong_way_time = WRONG_WAY_TIME
-	var nitro_on: bool = nitro_time > 0.0
+	pad_time = maxf(pad_time - delta, 0.0)
+	var nitro_on: bool = nitro_time > 0.0 or pad_time > 0.0
 	var flaming: bool = nitro_on or (boost_time > 0.0 and input.z > 0.1)
 	var process: ParticleProcessMaterial = nitro_flame_process if nitro_on else boost_flame_process
 	for emitter in flames:
@@ -1247,7 +1339,32 @@ func take_item() -> void:
 		item_index = 0
 
 func is_boosting() -> bool:
-	return boost_time > 0.0 or nitro_time > 0.0
+	return boost_time > 0.0 or nitro_time > 0.0 or pad_time > 0.0
+
+# Drove onto a boost pad: a shove forwards and a moment flat out past top speed
+func hit_boost_pad() -> void:
+	if burn_time > 0.0 or controls_locked:
+		return
+	pad_time = PAD_TIME
+	linear_speed = maxf(linear_speed, 1.0)
+	sphere.apply_central_impulse(car_axes()[0] * PAD_KICK * sphere.mass)
+	play_item_sound(Synth.whoosh(), -8.0)
+
+# Fuel
+
+func update_fuel(delta: float) -> void:
+	if not fuel_enabled or controls_locked or burn_time > 0.0 or fuel <= 0.0:
+		return
+	var burn: float = FUEL_IDLE + (1.0 - FUEL_IDLE) * clampf(input.z, 0.0, 2.0)
+	fuel = maxf(fuel - burn / FUEL_TANK_TIME * delta, 0.0)
+	if fuel <= 0.0:
+		ran_dry.emit()
+
+func add_fuel(amount: float) -> void:
+	fuel = minf(fuel + amount, 1.0)
+
+func out_of_fuel() -> bool:
+	return fuel_enabled and fuel <= 0.0
 
 # Cars that are burning or have just respawned can't be hooked, oiled or burnt again
 func can_be_hit() -> bool:

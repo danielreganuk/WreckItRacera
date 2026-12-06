@@ -15,8 +15,33 @@ const TRACKS: Array[Dictionary] = [
 		"blurb": "Long lap: tarmac, then a gravel forest stage with a jump."},
 	{"name": "SPRINT", "scene": "res://scenes/main.tscn",
 		"blurb": "Short tarmac circuit. Quick, close laps."},
+	{"name": "WILDLANDS", "scene": "res://scenes/wildlands.tscn",
+		"blurb": "One-minute epic: desert jumps, ice, mud, water and a pit lane."},
+	# "laps" fixes the lap count, whatever is picked in the menu
+	{"name": "GAUNTLET", "scene": "res://scenes/gauntlet.tscn", "laps": 1,
+		"blurb": "One-minute straight: weave through blocks, tyres and crates. One lap."},
+	# Laid out in the TRACK BUILDER (custom_design())
+	{"name": "CUSTOM", "scene": "res://scenes/custom-track.tscn", "custom": true, "blurb": ""},
 ]
 static var track: int = 0
+
+# Race rules, from the menu's RULES panel
+
+static var power_ups: bool = true   # the slot machine and power-ups
+static var fuel: bool = false       # cars burn fuel; refill in the pits, or from cans on tracks without them
+
+# How often a random event is drawn, in seconds; 0 turns events off
+const EVENT_RATES: Array[Dictionary] = [
+	{"name": "OFF", "interval": 0.0},
+	{"name": "RARE", "interval": 20.0},
+	{"name": "NORMAL", "interval": 12.0},
+	{"name": "OFTEN", "interval": 7.0},
+	{"name": "CHAOS", "interval": 4.5},
+]
+static var event_rate: int = 2
+
+static func event_interval() -> float:
+	return EVENT_RATES[event_rate]["interval"]
 
 # The player's car. The rival always drives the rally car.
 const CARS: Array[Dictionary] = [
@@ -28,11 +53,41 @@ static var car: int = 0
 static func track_scene() -> String:
 	return TRACKS[track]["scene"]
 
-# Fastest lap driven this session on each track, in seconds, by scene path
+const MENU_SCENE := "res://scenes/menu.tscn"
+const BUILDER_SCENE := "res://scenes/track-builder.tscn"
+
+# Where Escape and the results' second button go: the menu, or the builder when racing from it
+static var back_scene: String = MENU_SCENE
+
+# The CUSTOM track: the design raced on it (TrackDesign), and the builder's work in progress, which may
+# not be raceable yet
+static var custom_track: Dictionary = {}
+static var builder_draft: Dictionary = {}
+
+static func custom_index() -> int:
+	for i in TRACKS.size():
+		if TRACKS[i].get("custom", false):
+			return i
+	return 0
+
+static func is_custom(scene: String) -> bool:
+	return scene == TRACKS[custom_index()]["scene"]
+
+# The newest saved design, the first time it's asked for (or the starter track, if none is saved)
+static func custom_design() -> Dictionary:
+	if custom_track.is_empty():
+		custom_track = TrackDesign.load_latest()
+	return custom_track
+
+# Fastest lap driven this session on each track, in seconds, by scene path (and by name, for the
+# CUSTOM track)
 static var best_laps: Dictionary = {}
 
+static func lap_key(scene: String) -> String:
+	return scene + "#" + custom_design()["name"] if is_custom(scene) else scene
+
 static func best_lap_for(scene: String) -> float:
-	return best_laps.get(scene, 0.0)
+	return best_laps.get(lap_key(scene), 0.0)
 
 static func format_time(seconds: float) -> String:
 	var total_ms: int = int(round(seconds * 1000.0))

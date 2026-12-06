@@ -1,7 +1,9 @@
 extends Node3D
 
 # Title menu. The chosen track runs live behind it with both rally cars lapping on their own, and the
-# menu sits in a dark panel on the left: title, track, difficulty, lap count, car, race and quit.
+# menu sits in a dark panel on the left: title, track, difficulty, lap count, car, race and quit. The
+# race rules (power-ups, fuel and random events) are in a panel on the right. The CUSTOM track is the
+# one laid out in the TRACK BUILDER (track-builder.gd).
 
 const DIFFICULTY_NAMES := ["EASY", "MEDIUM", "HARD"]
 
@@ -11,8 +13,10 @@ var content: Control
 var world: Node3D
 var best_badge: PanelContainer
 var best_time: Label
+var lap_buttons: Dictionary = {}   # lap count -> Button
 
 func _ready() -> void:
+	RaceSettings.back_scene = RaceSettings.MENU_SCENE
 	build_background()
 	build_ui()
 	start_button.grab_focus()
@@ -28,7 +32,8 @@ func build_background() -> void:
 	var rival: Vehicle = world.get_node("AIVehicle")
 	var car: Vehicle = world.get_node("Vehicle")
 	car.ai_controlled = true
-	car.waypoints = rival.waypoints
+	if car.waypoints.is_empty():   # (the GAUNTLET gives the player's car a route of its own)
+		car.waypoints = rival.waypoints
 	car.ai_max_throttle = 0.85
 	car.use_car(RaceSettings.car)
 	car.ai_aim_error = 0.8
@@ -91,11 +96,12 @@ func build_ui() -> void:
 	column.add_child(track_row)
 	var track_group := ButtonGroup.new()
 	for i in RaceSettings.TRACKS.size():
-		var button := segment_button(RaceSettings.TRACKS[i]["name"], 190, track_group)
+		var button := segment_button(RaceSettings.TRACKS[i]["name"], 112, track_group)
+		button.add_theme_font_size_override("font_size", 16)
 		button.button_pressed = i == RaceSettings.track
 		button.pressed.connect(set_track.bind(i))
 		track_row.add_child(button)
-	track_blurb = UIStyle.label(RaceSettings.TRACKS[RaceSettings.track]["blurb"], 15, false, UIStyle.MUTED)
+	track_blurb = UIStyle.label(blurb_for(RaceSettings.track), 15, false, UIStyle.MUTED)
 	column.add_child(spacer(6))
 	column.add_child(track_blurb)
 	column.add_child(spacer(10))
@@ -121,7 +127,11 @@ func build_ui() -> void:
 		var button := segment_button(str(laps), 88, lap_group)
 		button.button_pressed = laps == RaceSettings.laps
 		button.pressed.connect(func(): RaceSettings.laps = laps)
+		button.add_theme_stylebox_override("disabled", UIStyle.box(Color(1, 1, 1, 0.03), 8, 10, Color(1, 1, 1, 0.08), 2))
+		button.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.25))
 		lap_row.add_child(button)
+		lap_buttons[laps] = button
+	update_lap_buttons()
 	column.add_child(spacer(8))
 
 	# Car: the menu's own car (the one the camera follows) changes to match
@@ -146,12 +156,20 @@ func build_ui() -> void:
 	UIStyle.style_button(start_button, true, 28)
 	start_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.track_scene()))
 	actions.add_child(start_button)
+	var builder_button := Button.new()
+	builder_button.text = "TRACK BUILDER"
+	builder_button.custom_minimum_size = Vector2(190, 64)
+	UIStyle.style_button(builder_button, false, 20)
+	builder_button.pressed.connect(func(): get_tree().change_scene_to_file(RaceSettings.BUILDER_SCENE))
+	actions.add_child(builder_button)
 	var quit_button := Button.new()
 	quit_button.text = "QUIT"
 	quit_button.custom_minimum_size = Vector2(100, 64)
 	UIStyle.style_button(quit_button, false, 20)
 	quit_button.pressed.connect(func(): get_tree().quit())
 	actions.add_child(quit_button)
+
+	build_rules(ui)
 
 	# Session best lap on the chosen track, as a badge in the top right
 	best_badge = PanelContainer.new()
@@ -198,17 +216,85 @@ func build_ui() -> void:
 	tween.tween_property(margin, "modulate:a", 1.0, 0.6)
 	tween.tween_property(margin, "position:x", 0.0, 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
+# Race rules, in a panel on the right: power-ups on or off, fuel on or off, and how often random
+# events are drawn (or never)
+func build_rules(ui: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 12, 18))
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.offset_right = -32
+	ui.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 0)
+	panel.add_child(column)
+	column.add_child(UIStyle.label("RULES", 26, true, UIStyle.YELLOW))
+	column.add_child(spacer(6))
+
+	column.add_child(section_label("POWER-UPS"))
+	column.add_child(on_off_row(RaceSettings.power_ups, func(on: bool): RaceSettings.power_ups = on))
+	column.add_child(spacer(10))
+
+	column.add_child(section_label("FUEL & PIT STOPS"))
+	column.add_child(on_off_row(RaceSettings.fuel, func(on: bool): RaceSettings.fuel = on))
+	column.add_child(spacer(4))
+	column.add_child(UIStyle.label("Pit lane where a track has one, fuel cans elsewhere.", 13, false, UIStyle.MUTED))
+	column.add_child(spacer(10))
+
+	column.add_child(section_label("RANDOM EVENTS"))
+	var events_row := segment_row()
+	column.add_child(events_row)
+	var events_group := ButtonGroup.new()
+	for i in RaceSettings.EVENT_RATES.size():
+		var button := segment_button(RaceSettings.EVENT_RATES[i]["name"], 78, events_group)
+		button.add_theme_font_size_override("font_size", 16)
+		button.button_pressed = i == RaceSettings.event_rate
+		button.pressed.connect(func(): RaceSettings.event_rate = i)
+		events_row.add_child(button)
+
+	panel.modulate.a = 0.0
+	create_tween().tween_property(panel, "modulate:a", 1.0, 0.6).set_delay(0.15)
+
+func on_off_row(on: bool, changed: Callable) -> HBoxContainer:
+	var row := segment_row()
+	var group := ButtonGroup.new()
+	for value in [true, false]:
+		var button := segment_button("ON" if value else "OFF", 100, group)
+		button.button_pressed = value == on
+		button.pressed.connect(func(): changed.call(value))
+		row.add_child(button)
+	return row
+
 func set_track(index: int) -> void:
 	if index == RaceSettings.track:
 		return
 	RaceSettings.track = index
-	track_blurb.text = RaceSettings.TRACKS[index]["blurb"]
+	track_blurb.text = blurb_for(index)
 	update_best_badge()
+	update_lap_buttons()
 	build_background()
+
+# The CUSTOM track's blurb is about the design it will race
+func blurb_for(index: int) -> String:
+	if not RaceSettings.TRACKS[index].get("custom", false):
+		return RaceSettings.TRACKS[index]["blurb"]
+	var design: Dictionary = RaceSettings.custom_design()
+	var length: float = TrackDesign.trace(design)["length"]
+	return "%s: %d m of your own. Change it in the TRACK BUILDER." % [design["name"], int(round(length))]
 
 func set_car(index: int) -> void:
 	RaceSettings.car = index
 	(world.get_node("Vehicle") as Vehicle).use_car(index)
+
+# A track with a fixed lap count (the GAUNTLET) shows only that count and greys out the rest. The
+# player's own choice is kept for the other tracks.
+func update_lap_buttons() -> void:
+	var fixed: int = RaceSettings.TRACKS[RaceSettings.track].get("laps", 0)
+	for laps in lap_buttons:
+		var button: Button = lap_buttons[laps]
+		button.disabled = fixed > 0 and laps != fixed
+		button.set_pressed_no_signal(laps == fixed if fixed > 0 else laps == RaceSettings.laps)
 
 func update_best_badge() -> void:
 	var best_lap: float = RaceSettings.best_lap_for(RaceSettings.track_scene())
