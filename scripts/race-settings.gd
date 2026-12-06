@@ -47,6 +47,7 @@ static func event_interval() -> float:
 const CARS: Array[Dictionary] = [
 	{"name": "RALLY"},
 	{"name": "CLASSIC"},   # the boxy eighties coupé (coupe-model.gd)
+	{"name": "AMG GT"},    # Mercedes-AMG GT Black Series (vehicle-amg-gt.glb)
 ]
 static var car: int = 0
 

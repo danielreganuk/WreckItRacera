@@ -140,7 +140,7 @@ func build_ui() -> void:
 	column.add_child(car_row)
 	var car_group := ButtonGroup.new()
 	for i in RaceSettings.CARS.size():
-		var button := segment_button(RaceSettings.CARS[i]["name"], 190, car_group)
+		var button := segment_button(RaceSettings.CARS[i]["name"], 124, car_group)
 		button.button_pressed = i == RaceSettings.car
 		button.pressed.connect(set_car.bind(i))
 		car_row.add_child(button)
