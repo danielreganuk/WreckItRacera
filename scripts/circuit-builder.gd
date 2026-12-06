@@ -119,6 +119,25 @@ const GATE_COLOURS := {SURF_SAND: Color(0.95, 0.45, 0.15), SURF_SNOW: Color(0.3,
 @export var scenery_seed: int = 11
 @export var scenery_reach: float = 34.0
 
+# Optional bridge & theme configuration (used by ThemedCircuit; empty on standard tracks)
+var bridge_spans: Array = []          # [{start_t, end_t, height, ramp, label}]
+var sections_t: Array = []            # [{t, surface, width}]
+var kickers_t: Array = []             # [{t, height, run_up}]
+var whoops_t: Array = []              # [{t, height, count}]
+var boost_pads_t: Array = []          # [float t]
+var fords_t: Array = []               # [{t, length}]
+var theme_id: String = ""
+var custom_palettes: Dictionary = {}
+var gate_names: Dictionary = {}
+var gate_colours: Dictionary = {}
+var start_banner_text: String = "WRECK IT RACERS"
+var build_ground_mesh: bool = true
+var build_default_grandstand: bool = true
+var bridge_style: Dictionary = {}
+var barrier_style: Dictionary = {}
+var water_color := Color(0.3, 0.58, 0.82, 0.72)
+var auto_floor: bool = false
+
 # The loop, one point a metre or near enough
 var path := PackedVector3Array()
 var tangents := PackedVector3Array()
@@ -131,6 +150,7 @@ var kinds := PackedInt32Array()       # surface
 var base_w := PackedFloat32Array()    # race lane half width
 var left_w := PackedFloat32Array()    # centre line to the road edge on the left (with the pit lane)
 var right_w := PackedFloat32Array()
+var bridge_h := PackedFloat32Array()  # elevated bridge deck height
 var heights := PackedFloat32Array()
 var water := PackedByteArray()
 var pads := PackedByteArray()
@@ -176,19 +196,41 @@ func _ready() -> void:
 	build_features()
 	build_widths()
 	build_road()
-	build_ground()
+	if not bridge_spans.is_empty():
+		build_bridges()
+	if build_ground_mesh:
+		build_ground()
+	if auto_floor:
+		build_auto_floor()
 	build_ramp_collision()
 	build_barriers()
 	build_pads_and_water()
 	build_start()
 	if has_pit_lane():
 		build_pit()
-	build_grandstand()
+	if build_default_grandstand:
+		build_grandstand()
 	build_gates_and_signs()
 	build_scenery()
+	build_theme_extras()
 	build_tumbleweeds()
 	make_waypoints()
 	place_cars()
+
+func build_theme_extras() -> void:
+	pass
+
+func build_auto_floor() -> void:
+	var area: Rect2 = bounds.grow(90.0)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(area.size.x, 2.0, area.size.y)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	var floor_body := StaticBody3D.new()
+	floor_body.name = "Floor"
+	floor_body.position = Vector3(area.get_center().x, -1.0, area.get_center().y)
+	floor_body.add_child(collider)
+	add_child(floor_body)
 
 # The loop
 
@@ -249,39 +291,72 @@ func build_hash() -> void:
 			buckets[b] = PackedInt32Array()
 		buckets[b].append(i)
 
-func nearest_index(p: Vector3, reach: int = 1) -> int:
+func nearest_index(p: Vector3, reach: int = 1, match_y: bool = true) -> int:
 	var centre: Vector2i = bucket_of(p)
 	var best: int = -1
 	var best_d: float = INF
+	var check_y: bool = match_y and heights.size() == count
 	for dx in range(-reach, reach + 1):
 		for dz in range(-reach, reach + 1):
 			var list = buckets.get(centre + Vector2i(dx, dz))
 			if list == null:
 				continue
 			for i in list:
-				var d: float = Vector2(path[i].x - p.x, path[i].z - p.z).length_squared()
+				var dx2: float = path[i].x - p.x
+				var dz2: float = path[i].z - p.z
+				var d: float = dx2 * dx2 + dz2 * dz2
+				if check_y:
+					var dy: float = (p.y - 0.5) - heights[i]
+					d += (dy * 3.5) * (dy * 3.5)
 				if d < best_d:
 					best_d = d
 					best = i
 	return best
 
+# Minimum 2D clearance to ANY road segment (both upper bridge and lower underpass),
+# used so scenery and bridge pillars never encroach on either level
+func min_clearance_2d(p: Vector3, reach: int = 2) -> float:
+	var centre: Vector2i = bucket_of(p)
+	var min_clear: float = INF
+	for dx in range(-reach, reach + 1):
+		for dz in range(-reach, reach + 1):
+			var list = buckets.get(centre + Vector2i(dx, dz))
+			if list == null:
+				continue
+			for i in list:
+				var dx2: float = path[i].x - p.x
+				var dz2: float = path[i].z - p.z
+				var dist: float = sqrt(dx2 * dx2 + dz2 * dz2)
+				var w: float = maxf(left_w[i], right_w[i])
+				min_clear = minf(min_clear, dist - w)
+	return min_clear
+
 # Anywhere on the map
-func track_index(p: Vector3) -> int:
-	var i: int = nearest_index(p, 1)
+func track_index(p: Vector3, match_y: bool = true) -> int:
+	var i: int = nearest_index(p, 1, match_y)
 	if i < 0:
-		i = nearest_index(p, 4)
+		i = nearest_index(p, 4, match_y)
 	if i < 0:
 		i = 0
 		var best_d: float = INF
+		var check_y: bool = match_y and heights.size() == count
 		for k in count:
-			var d: float = Vector2(path[k].x - p.x, path[k].z - p.z).length_squared()
+			var dx2: float = path[k].x - p.x
+			var dz2: float = path[k].z - p.z
+			var d: float = dx2 * dx2 + dz2 * dz2
+			if check_y:
+				var dy: float = (p.y - 0.5) - heights[k]
+				d += (dy * 3.5) * (dy * 3.5)
 			if d < best_d:
 				best_d = d
 				i = k
 	return i
 
 func index_of(v: Vector2) -> int:
-	return track_index(flat(v))
+	return track_index(flat(v), false)
+
+func index_at_t(t: float) -> int:
+	return loop_index(int(round(t * float(count))))
 
 # Signed distance across the road from the centre line at point i (positive to the right)
 func lateral(i: int, p: Vector3) -> float:
@@ -297,10 +372,19 @@ func clearance(i: int, p: Vector3) -> float:
 
 # Sections
 
+func palette_for(surface: int) -> Array:
+	if custom_palettes.has(surface):
+		return custom_palettes[surface]
+	return PALETTES[surface]
+
 func build_sections() -> void:
 	var list: Array = []
-	for v in sections:
-		list.append([index_of(Vector2(v.x, v.y)), int(v.z), v.w])
+	if not sections_t.is_empty():
+		for s in sections_t:
+			list.append([index_at_t(float(s["t"])), int(s["surface"]), float(s["width"])])
+	else:
+		for v in sections:
+			list.append([index_of(Vector2(v.x, v.y)), int(v.z), v.w])
 	list.sort_custom(func(a, b): return a[0] < b[0])
 	var widths: Array[float] = []
 	for entry in list:
@@ -333,13 +417,13 @@ func section_of(i: int) -> int:
 
 func blended_palette(i: int, k: int) -> Array:
 	var n: int = section_starts.size()
-	var current: Array = PALETTES[section_kinds[k]]
+	var current: Array = palette_for(section_kinds[k])
 	var since: int = posmod(i - section_starts[k], count)
 	var until: int = posmod(section_starts[(k + 1) % n] - i, count)
 	if since < BLEND:
-		return mix_palettes(PALETTES[section_kinds[(k - 1 + n) % n]], current, 0.5 + 0.5 * since / BLEND)
+		return mix_palettes(palette_for(section_kinds[(k - 1 + n) % n]), current, 0.5 + 0.5 * since / BLEND)
 	if until <= BLEND:
-		return mix_palettes(PALETTES[section_kinds[(k + 1) % n]], current, 0.5 + 0.5 * until / BLEND)
+		return mix_palettes(palette_for(section_kinds[(k + 1) % n]), current, 0.5 + 0.5 * until / BLEND)
 	return current
 
 func mix_palettes(a: Array, b: Array, t: float) -> Array:
@@ -348,19 +432,45 @@ func mix_palettes(a: Array, b: Array, t: float) -> Array:
 		out.append((a[c] as Color).lerp(b[c], t))
 	return out
 
-# Features: heights of the jumps and bumps, and where the boost pads and water are
+# Features: bridges, heights of the jumps and bumps, and where the boost pads and water are
 
 func build_features() -> void:
+	bridge_h.resize(count)
+	bridge_h.fill(0.0)
 	heights.resize(count)
 	heights.fill(0.0)
 	water.resize(count)
 	water.fill(0)
 	pads.resize(count)
 	pads.fill(0)
+	for br in bridge_spans:
+		var a: int = index_at_t(float(br["start_t"]))
+		var b: int = index_at_t(float(br["end_t"]))
+		var span: int = posmod(b - a, count)
+		var ramp: float = float(br.get("ramp", 34.0))
+		var h_max: float = float(br.get("height", 5.8))
+		for d in range(span + 1):
+			var idx: int = loop_index(a + d)
+			var h: float = h_max
+			if d < ramp:
+				var u: float = float(d) / ramp
+				h = h_max * (0.5 - 0.5 * cos(u * PI))
+			elif d > span - ramp:
+				var u: float = float(span - d) / ramp
+				h = h_max * (0.5 - 0.5 * cos(u * PI))
+			bridge_h[idx] = maxf(bridge_h[idx], h)
+	for i in count:
+		heights[i] = bridge_h[i]
 	for v in kickers:
 		var at: int = index_of(Vector2(v.x, v.y))
 		for d in range(-int(v.w) - 1, int(KICKER_DROP) + 2):
 			raise(at + d, kicker_height(d, v.z, v.w))
+	for k in kickers_t:
+		var at: int = index_at_t(float(k["t"]))
+		var run_up: float = float(k["run_up"])
+		var kh: float = float(k["height"])
+		for d in range(-int(run_up) - 1, int(KICKER_DROP) + 2):
+			raise(at + d, kicker_height(d, kh, run_up))
 	for v in whoops:
 		var at: int = index_of(Vector2(v.x, v.y))
 		for bump in int(v.w):
@@ -369,17 +479,36 @@ func build_features() -> void:
 				var u: float = (d - middle) / WHOOP_LENGTH * 2.0
 				if absf(u) < 1.0:
 					raise(at + d, v.z * pow(cos(u * PI / 2.0), 2.0))
+	for w in whoops_t:
+		var at: int = index_at_t(float(w["t"]))
+		var wh: float = float(w["height"])
+		for bump in int(w["count"]):
+			var middle: float = bump * WHOOP_GAP
+			for d in range(int(middle - WHOOP_LENGTH), int(middle + WHOOP_LENGTH) + 1):
+				var u: float = (d - middle) / WHOOP_LENGTH * 2.0
+				if absf(u) < 1.0:
+					raise(at + d, wh * pow(cos(u * PI / 2.0), 2.0))
 	for v in fords:
 		var at: int = index_of(Vector2(v.x, v.y))
 		for d in range(-int(v.z / 2.0), int(v.z / 2.0) + 1):
+			water[loop_index(at + d)] = 1
+	for f in fords_t:
+		var at: int = index_at_t(float(f["t"]))
+		var flen: float = float(f["length"])
+		for d in range(-int(flen / 2.0), int(flen / 2.0) + 1):
 			water[loop_index(at + d)] = 1
 	for v in boost_pads:
 		var at: int = index_of(v)
 		for d in range(-int(PAD_LENGTH / 2.0), int(PAD_LENGTH / 2.0) + 1):
 			pads[loop_index(at + d)] = 1
+	for pt in boost_pads_t:
+		var at: int = index_at_t(float(pt))
+		for d in range(-int(PAD_LENGTH / 2.0), int(PAD_LENGTH / 2.0) + 1):
+			pads[loop_index(at + d)] = 1
 
 func raise(i: int, h: float) -> void:
-	heights[loop_index(i)] = maxf(heights[loop_index(i)], h)
+	var idx: int = loop_index(i)
+	heights[idx] = maxf(heights[idx], bridge_h[idx] + h)
 
 # Steepening up to the lip, then a short sharp drop
 func kicker_height(d: float, h: float, run_up: float) -> float:
@@ -475,9 +604,24 @@ func offsets(i: int) -> PackedFloat32Array:
 
 func cross_section(i: int, visual: bool) -> PackedVector3Array:
 	var out := PackedVector3Array()
+	var on_bridge: bool = bridge_h.size() == count and bridge_h[i] > 0.05
 	for off in offsets(i):
 		var p: Vector3 = path[i] + rights[i] * off
-		p.y = heights[i] * lateral_factor(off, half_width(i, off)) + (VISUAL_Y if visual else 0.0)
+		if on_bridge:
+			p.y = heights[i] + (VISUAL_Y if visual else 0.0)
+		else:
+			p.y = heights[i] * lateral_factor(off, half_width(i, off)) + (VISUAL_Y if visual else 0.0)
+		out.append(p)
+	return out
+
+func bridge_collision_section(i: int) -> PackedVector3Array:
+	var l: float = left_w[i] + 0.65
+	var r: float = right_w[i] + 0.65
+	var y: float = heights[i] if heights[i] > 0.005 else -0.02
+	var out := PackedVector3Array()
+	for off in [-l, -l * 0.5, 0.0, r * 0.5, r]:
+		var p: Vector3 = path[i] + rights[i] * off
+		p.y = y
 		out.append(p)
 	return out
 
@@ -491,23 +635,157 @@ func build_road() -> void:
 	for n in count:
 		var i0: int = loop_index(n - 1)
 		var cur: PackedVector3Array = cross_section(n, true)
+		var on_bridge: bool = (bridge_h.size() == count and (bridge_h[i0] > 0.05 or bridge_h[n] > 0.05)) or not build_ground_mesh
 		var kerb: bool = kinds[n] == SURF_TARMAC and curvy(n)
 		var stripe: Color = KERB_RED if (n / 2) % 2 == 0 else KERB_WHITE
-		for k in prev.size() - 1:
+		var k_start: int = 2 if on_bridge else 0
+		var k_end: int = 10 if on_bridge else prev.size() - 1
+		for k in range(k_start, k_end):
 			var quad := [prev[k], prev[k + 1], cur[k + 1], cur[k]]
 			var colours := [palettes[i0][SECTION_COLOURS[k]], palettes[i0][SECTION_COLOURS[k + 1]],
 				palettes[n][SECTION_COLOURS[k + 1]], palettes[n][SECTION_COLOURS[k]]]
 			if kerb and (k == 2 or k == 9):
 				colours = [stripe, stripe, stripe, stripe]
 			for idx in [0, 2, 1, 0, 3, 2]:
-				# Ramps and bumps are packed down darker, so they stand out
-				var raised: float = clampf((quad[idx].y - VISUAL_Y) / 1.7, 0.0, 1.0)
+				# Ramps and bumps (excluding smooth bridges) are packed down darker so they stand out
+				var local_bump: float = maxf(heights[n] - (bridge_h[n] if bridge_h.size() == count else 0.0), 0.0)
+				var raised: float = clampf(local_bump / 1.7, 0.0, 1.0)
 				st.set_color((colours[idx] as Color).darkened(0.4 * sqrt(raised)))
 				st.set_uv(Vector2(quad[idx].x, quad[idx].z) * 0.09)
 				st.add_vertex(quad[idx])
 		prev = cur
 	st.generate_normals()
 	add_mesh("Road", st, ground_material())
+
+# Elevated bridge architecture: solid girder underside, side parapet walls with accent stripes,
+# smart underpass-safe support piers, and themed overhead arches/gantries
+func build_bridges() -> void:
+	var deck_col: Color = bridge_style.get("deck", Color(0.42, 0.44, 0.48))
+	var rail_col: Color = bridge_style.get("rail", Color(0.76, 0.78, 0.82))
+	var accent_col: Color = bridge_style.get("accent", YELLOW)
+	var pillar_col: Color = bridge_style.get("pillar", Color(0.55, 0.56, 0.6))
+	var arch_col: Color = bridge_style.get("arch", rail_col)
+	var glow_accent: bool = bridge_style.get("glow", false)
+	var pillar_floor_y: float = float(bridge_style.get("pillar_floor_y", VISUAL_Y - 0.3))
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var glow_st := SurfaceTool.new()
+	glow_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_glow: bool = false
+
+	var step: int = 2
+	for br in bridge_spans:
+		var a: int = index_at_t(float(br["start_t"]))
+		var b: int = index_at_t(float(br["end_t"]))
+		var span: int = posmod(b - a, count)
+		var ramp: float = float(br.get("ramp", 34.0))
+		var label_text: String = str(br.get("label", ""))
+
+		var d: int = 0
+		while d < span:
+			var d_next: int = mini(d + step, span)
+			var i0: int = loop_index(a + d)
+			var i1: int = loop_index(a + d_next)
+			var p0 := Vector3(path[i0].x, bridge_h[i0] + VISUAL_Y, path[i0].z)
+			var p1 := Vector3(path[i1].x, bridge_h[i1] + VISUAL_Y, path[i1].z)
+			var seg: Vector3 = p1 - p0
+			var seg_len: float = seg.length()
+			if seg_len > 0.05 and (bridge_h[i0] > 0.08 or bridge_h[i1] > 0.08):
+				var mid: Vector3 = (p0 + p1) * 0.5
+				var tilted := Basis.looking_at(seg.normalized(), Vector3.UP)
+				var w_total: float = (left_w[i0] + right_w[i0] + left_w[i1] + right_w[i1]) * 0.5 + 1.3
+				var lat_mid: float = ((right_w[i0] - left_w[i0]) + (right_w[i1] - left_w[i1])) * 0.25
+				var deck_center: Vector3 = mid + tilted.x * lat_mid - Vector3(0, 0.42, 0)
+				# Solid bridge girder slab under the driving surface
+				add_box(st, Transform3D(tilted, deck_center), Vector3(w_total, 0.78, seg_len + 0.12), deck_col)
+				# Side parapet guardrails along both edges
+				for side in [-1.0, 1.0]:
+					var edge_off: float = (right_w[i0] if side > 0.0 else left_w[i0]) + 0.48
+					var rail_p: Vector3 = mid + rights[i0] * side * edge_off
+					add_box(st, Transform3D(tilted, rail_p + Vector3(0, 0.48, 0)), Vector3(0.42, 1.05, seg_len + 0.12), rail_col)
+					var strip_xform := Transform3D(tilted, rail_p + Vector3(0, 1.04, 0))
+					var strip_size := Vector3(0.48, 0.16, seg_len + 0.14)
+					if glow_accent:
+						add_box(glow_st, strip_xform, strip_size, accent_col)
+						has_glow = true
+					else:
+						var stripe_col: Color = accent_col if (d / 4) % 2 == 0 else rail_col.lightened(0.15)
+						add_box(st, strip_xform, strip_size, stripe_col)
+			d = d_next
+
+		# Support piers every ~14m where deck is elevated enough, skipping any pier near the lower road
+		var pd: int = 12
+		while pd < span - 10:
+			var i: int = loop_index(a + pd)
+			if bridge_h[i] > 1.8:
+				var top_y: float = bridge_h[i] + VISUAL_Y - 0.78
+				var col_h: float = top_y - pillar_floor_y
+				var basis := Basis.looking_at(tangents[i], Vector3.UP)
+				for side in [-1.0, 1.0]:
+					var off: float = (right_w[i] if side > 0.0 else left_w[i]) + 0.2
+					var base_p: Vector3 = path[i] + rights[i] * side * off
+					if pillar_clear_of_underpass(base_p):
+						add_box(st, Transform3D(basis, Vector3(base_p.x, pillar_floor_y + col_h * 0.5, base_p.z)),
+							Vector3(0.95, col_h, 1.15), pillar_col)
+						# Capital flange under the girder
+						add_box(st, Transform3D(basis, Vector3(base_p.x, top_y - 0.25, base_p.z)),
+							Vector3(1.35, 0.5, 1.5), deck_col.lightened(0.1))
+			pd += 14
+
+		# Iconic overhead bridge portal arches at ramp crest, middle, and exit crest
+		var arch_offsets: Array[int] = [int(ramp), span / 2, span - int(ramp)]
+		for idx_k in arch_offsets.size():
+			var ad: int = clampi(arch_offsets[idx_k], 6, span - 6)
+			var i: int = loop_index(a + ad)
+			var forward: Vector3 = tangents[i]
+			var basis := Basis.looking_at(forward, Vector3.UP)
+			var deck_y: float = bridge_h[i] + VISUAL_Y
+			var lp: Vector3 = path[i] - rights[i] * (left_w[i] + 0.55) + Vector3(0, deck_y, 0)
+			var rp: Vector3 = path[i] + rights[i] * (right_w[i] + 0.55) + Vector3(0, deck_y, 0)
+			var arch_h: float = 5.0
+			for post in [lp, rp]:
+				add_box(st, Transform3D(basis, post + Vector3(0, arch_h * 0.5, 0)), Vector3(0.55, arch_h, 0.55), arch_col)
+			var top_mid: Vector3 = (lp + rp) * 0.5 + Vector3(0, arch_h, 0)
+			var beam_w: float = lp.distance_to(rp) + 0.7
+			add_box(st, Transform3D(basis, top_mid), Vector3(beam_w, 0.75, 0.55), arch_col)
+			if glow_accent:
+				add_box(glow_st, Transform3D(basis, top_mid - Vector3(0, 0.44, 0)), Vector3(beam_w - 0.4, 0.16, 0.6), accent_col)
+				has_glow = true
+			else:
+				add_box(st, Transform3D(basis, top_mid - Vector3(0, 0.44, 0)), Vector3(beam_w - 0.4, 0.16, 0.6), accent_col)
+			if idx_k == 0 and label_text != "":
+				for facing in [-1.0, 1.0]:
+					var lbl := make_label(label_text, 76, 0.009, accent_col.lightened(0.2))
+					var look: Vector3 = -forward * facing
+					lbl.transform = Transform3D(Basis.looking_at(look, Vector3.UP), top_mid - look * 0.32)
+					add_child(lbl)
+
+	st.generate_normals()
+	add_mesh("Bridges", st, flat_material())
+	if has_glow:
+		glow_st.generate_normals()
+		var gmat := StandardMaterial3D.new()
+		gmat.vertex_color_use_as_albedo = true
+		gmat.vertex_color_is_srgb = true
+		gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		add_mesh("BridgeGlow", glow_st, gmat)
+
+# True when a ground-level bridge pillar at `p` keeps well clear of any lower-level road segment
+func pillar_clear_of_underpass(p: Vector3) -> bool:
+	var centre: Vector2i = bucket_of(p)
+	for dx in range(-2, 3):
+		for dz in range(-2, 3):
+			var list = buckets.get(centre + Vector2i(dx, dz))
+			if list == null:
+				continue
+			for j in list:
+				if bridge_h[j] >= 1.2:
+					continue
+				var dist: float = Vector2(path[j].x - p.x, path[j].z - p.z).length()
+				if dist < maxf(left_w[j], right_w[j]) + 2.4:
+					return false
+	return true
 
 func ground_material() -> StandardMaterial3D:
 	var noise := FastNoiseLite.new()
@@ -564,8 +842,8 @@ func build_ground() -> void:
 		for x in nx + 1:
 			var p := Vector3(area.position.x + x * spacing, VISUAL_Y - 0.03, area.position.y + z * spacing)
 			var bent: Vector3 = p + Vector3(warp.get_noise_2d(p.x, p.z), 0, warp.get_noise_2d(p.z + 100.0, p.x)) * 9.0
-			var i: int = nearest_index(bent, 3)
-			var colour: Color = GRASS if i < 0 else palettes[i][0]
+			var i: int = nearest_index(bent, 3, false)
+			var colour: Color = palette_for(SURF_TARMAC)[0] if i < 0 else palettes[i][0]
 			colour = colour.darkened(0.06 * (speckle.get_noise_2d(p.x, p.z) + 1.0) * 0.5)
 			row.append([p, colour])
 		grid.append(row)
@@ -581,7 +859,7 @@ func build_ground() -> void:
 				st.add_vertex(quad[idx][0])
 	add_mesh("Ground", st, ground_material())
 
-# Jumps and bumps need real collision; everywhere else the flat floor carries the cars
+# Jumps, bumps and bridges need real collision; everywhere else the flat floor carries the cars
 
 func build_ramp_collision() -> void:
 	var raised: Array[int] = []
@@ -597,21 +875,39 @@ func build_ramp_collision() -> void:
 	for i in raised:
 		for d in range(-2, 3):
 			done[loop_index(i + d)] = true
-	var faces := PackedVector3Array()
+	var ground_faces := PackedVector3Array()
+	var bridge_faces := PackedVector3Array()
 	for i in done.keys():
-		if not done.has(loop_index(i + 1)):
+		var nxt: int = loop_index(i + 1)
+		if not done.has(nxt):
 			continue
-		var a: PackedVector3Array = cross_section(i, false)
-		var b: PackedVector3Array = cross_section(loop_index(i + 1), false)
-		for k in range(1, a.size() - 2):
-			faces.append_array([a[k], b[k + 1], a[k + 1]])
-			faces.append_array([a[k], b[k], b[k + 1]])
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
-	shape.backface_collision = true
-	var collider := CollisionShape3D.new()
-	collider.shape = shape
-	body.add_child(collider)
+		var is_bridge: bool = bridge_h.size() == count and (bridge_h[i] > 0.01 or bridge_h[nxt] > 0.01)
+		if is_bridge:
+			var a: PackedVector3Array = bridge_collision_section(i)
+			var b: PackedVector3Array = bridge_collision_section(nxt)
+			for k in range(0, a.size() - 1):
+				bridge_faces.append_array([a[k], b[k + 1], a[k + 1]])
+				bridge_faces.append_array([a[k], b[k], b[k + 1]])
+		else:
+			var a: PackedVector3Array = cross_section(i, false)
+			var b: PackedVector3Array = cross_section(nxt, false)
+			for k in range(1, a.size() - 2):
+				ground_faces.append_array([a[k], b[k + 1], a[k + 1]])
+				ground_faces.append_array([a[k], b[k], b[k + 1]])
+	if not ground_faces.is_empty():
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(ground_faces)
+		shape.backface_collision = true
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		body.add_child(collider)
+	if not bridge_faces.is_empty():
+		var bshape := ConcavePolygonShape3D.new()
+		bshape.set_faces(bridge_faces)
+		bshape.backface_collision = false
+		var bcollider := CollisionShape3D.new()
+		bcollider.shape = bshape
+		body.add_child(bcollider)
 
 # Barriers down both sides, with solid collision: concrete blocks in red and white on the tarmac, rope
 # and posts in the desert, snow banks on the ice, wooden fences in the forest. And the pit wall.
@@ -656,29 +952,59 @@ func add_barrier(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3, i:
 	var mid: Vector3 = (a + b) * 0.5
 	var basis := Basis.looking_at(flat_span.normalized(), Vector3.UP)
 	var tilted := Basis.looking_at(span.normalized(), Vector3.UP)
-	match kinds[i]:
-		SURF_TARMAC:
-			add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.4, 0)), Vector3(0.5, 0.8, span.length() + 0.02),
-				KERB_RED if k % 2 == 0 else KERB_WHITE)
-		SURF_SAND:
-			add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.5, 0)), Vector3(0.14, 1.0, 0.14), WOOD_BLEACHED)
-			for rail_y in [0.45, 0.85]:
-				add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + rail_y - 0.06, 0)), Vector3(0.05, 0.06, span.length() + 0.1), ROPE)
-		SURF_SNOW:
-			add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.3, 0)), Vector3(1.1, 0.6, span.length() + 0.25), SNOW_WHITE)
-			add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.65, 0)), Vector3(0.7, 0.18, span.length() * 0.8), Color(0.88, 0.93, 1.0))
-			if k % 3 == 0:
-				add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.9, 0)), Vector3(0.07, 1.8, 0.07), Color(1.0, 0.45, 0.1))
-		_:
-			add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.5, 0)), Vector3(0.16, 1.1, 0.16), WOOD_DARK)
-			for rail_y in [0.42, 0.82]:
-				add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + rail_y, 0)), Vector3(0.07, 0.12, span.length() + 0.1), WOOD_LIGHT)
+	var on_bridge: bool = bridge_h.size() == count and bridge_h[i] > 0.12
+	if not on_bridge:
+		if not barrier_style.is_empty():
+			var c_a: Color = barrier_style.get("primary", KERB_RED)
+			var c_b: Color = barrier_style.get("secondary", KERB_WHITE)
+			var post_col: Color = barrier_style.get("post", Color(0.25, 0.27, 0.32))
+			var kind_style: String = str(barrier_style.get("kind", "blocks"))
+			match kind_style:
+				"rails":
+					add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.55, 0)), Vector3(0.22, 1.15, 0.22), post_col)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.42, 0)), Vector3(0.18, 0.22, span.length() + 0.08), c_a)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.85, 0)), Vector3(0.16, 0.16, span.length() + 0.08), c_b)
+				"bollards":
+					add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.5, 0)), Vector3(0.28, 1.0, 0.28), c_a if k % 2 == 0 else c_b)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.22, 0)), Vector3(0.38, 0.44, span.length() + 0.04), post_col)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.82, 0)), Vector3(0.1, 0.1, span.length() + 0.08), c_b)
+				"candy":
+					add_cone(st, b + Vector3(0, VISUAL_Y, 0), 0.24, 0.24, 1.05, 8, c_a if k % 2 == 0 else c_b)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.52, 0)), Vector3(0.16, 0.24, span.length() + 0.08), c_b if k % 2 == 0 else c_a)
+				_:
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.42, 0)), Vector3(0.55, 0.84, span.length() + 0.02),
+						c_a if k % 2 == 0 else c_b)
+		else:
+			match kinds[i]:
+				SURF_TARMAC:
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.4, 0)), Vector3(0.5, 0.8, span.length() + 0.02),
+						KERB_RED if k % 2 == 0 else KERB_WHITE)
+				SURF_SAND:
+					add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.5, 0)), Vector3(0.14, 1.0, 0.14), WOOD_BLEACHED)
+					for rail_y in [0.45, 0.85]:
+						add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + rail_y - 0.06, 0)), Vector3(0.05, 0.06, span.length() + 0.1), ROPE)
+				SURF_SNOW:
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.3, 0)), Vector3(1.1, 0.6, span.length() + 0.25), SNOW_WHITE)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.65, 0)), Vector3(0.7, 0.18, span.length() * 0.8), Color(0.88, 0.93, 1.0))
+					if k % 3 == 0:
+						add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.9, 0)), Vector3(0.07, 1.8, 0.07), Color(1.0, 0.45, 0.1))
+				_:
+					add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.5, 0)), Vector3(0.16, 1.1, 0.16), WOOD_DARK)
+					for rail_y in [0.42, 0.82]:
+						add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + rail_y, 0)), Vector3(0.07, 0.12, span.length() + 0.1), WOOD_LIGHT)
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.3, 2.6, flat_span.length() + 0.3)
-	var collider := CollisionShape3D.new()
-	collider.shape = shape
-	collider.transform = Transform3D(basis, mid + Vector3(0, 1.0, 0))
-	body.add_child(collider)
+	if on_bridge:
+		shape.size = Vector3(0.4, 2.4, span.length() + 0.35)
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		collider.transform = Transform3D(tilted, mid + Vector3(0, 1.2, 0))
+		body.add_child(collider)
+	else:
+		shape.size = Vector3(0.3, 2.6, flat_span.length() + 0.3)
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		collider.transform = Transform3D(basis, mid + Vector3(0, 1.0, 0))
+		body.add_child(collider)
 
 func add_pit_wall(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3) -> void:
 	var span: Vector3 = b - a
@@ -707,9 +1033,13 @@ func build_pads_and_water() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var any_pad := false
+	var pad_indices: Array[int] = []
 	for v in boost_pads:
+		pad_indices.append(index_of(v))
+	for pt in boost_pads_t:
+		pad_indices.append(index_at_t(float(pt)))
+	for at in pad_indices:
 		any_pad = true
-		var at: int = index_of(v)
 		var half: int = int(PAD_LENGTH / 2.0)
 		for d in range(-half, half):
 			var i: int = loop_index(at + d)
@@ -729,7 +1059,7 @@ func build_pads_and_water() -> void:
 
 	water_material = StandardMaterial3D.new()
 	water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_material.albedo_color = Color(0.3, 0.58, 0.82, 0.72)
+	water_material.albedo_color = water_color
 	water_material.roughness = 0.05
 	water_material.metallic_specular = 0.9
 	var ripples := NoiseTexture2D.new()
@@ -745,9 +1075,14 @@ func build_pads_and_water() -> void:
 	water_material.uv1_triplanar = true
 	var wst := SurfaceTool.new()
 	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ford_entries: Array = []
 	for v in fords:
-		var at: int = index_of(Vector2(v.x, v.y))
-		var half: int = int(v.z / 2.0)
+		ford_entries.append([index_of(Vector2(v.x, v.y)), v.z])
+	for f in fords_t:
+		ford_entries.append([index_at_t(float(f["t"])), float(f["length"])])
+	for entry in ford_entries:
+		var at: int = entry[0]
+		var half: int = int(entry[1] / 2.0)
 		for d in range(-half, half):
 			var i: int = loop_index(at + d)
 			var j: int = loop_index(at + d + 1)
@@ -757,7 +1092,7 @@ func build_pads_and_water() -> void:
 			for idx in [0, 2, 1, 0, 3, 2]:
 				wst.set_normal(Vector3.UP)
 				wst.add_vertex(quad[idx] + Vector3(0, VISUAL_Y + 0.07, 0))
-	if not fords.is_empty():
+	if not ford_entries.is_empty():
 		var water_mesh := add_mesh("Water", wst, water_material)
 		water_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -857,7 +1192,7 @@ func build_start() -> void:
 	st.generate_normals()
 	add_mesh("StartFinish", st, flat_material())
 	for facing in [-1.0, 1.0]:
-		var label := make_label("WRECK IT RACERS", 96, 0.012, YELLOW)
+		var label := make_label(start_banner_text, 96, 0.012, YELLOW)
 		var look: Vector3 = -forward * facing
 		label.transform = Transform3D(Basis.looking_at(look, Vector3.UP), beam_centre - Vector3(0, 0.05, 0) - look * 0.27)
 		add_child(label)
@@ -1027,34 +1362,45 @@ func build_grandstand() -> void:
 func build_gates_and_signs() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var names_map: Dictionary = gate_names if not gate_names.is_empty() else GATE_NAMES
+	var colours_map: Dictionary = gate_colours if not gate_colours.is_empty() else GATE_COLOURS
 	for k in section_starts.size():
 		var kind: int = section_kinds[k]
 		var before: int = section_kinds[posmod(k - 1, section_kinds.size())]
-		if not GATE_NAMES.has(kind) or (section_kinds.size() > 1 and before == kind):
+		if not names_map.has(kind) or (section_kinds.size() > 1 and before == kind):
 			continue
 		var i: int = loop_index(section_starts[k] + 4)
 		var forward: Vector3 = tangents[i]
 		var basis := Basis.looking_at(forward, Vector3.UP)
-		var colour: Color = GATE_COLOURS[kind]
+		var colour: Color = colours_map.get(kind, YELLOW)
+		var y_base: float = VISUAL_Y + heights[i]
 		var lp: Vector3 = path[i] - rights[i] * (left_w[i] + 1.3)
 		var rp: Vector3 = path[i] + rights[i] * (right_w[i] + 1.3)
 		for post in [lp, rp]:
-			add_box(st, Transform3D(basis, post + Vector3(0, VISUAL_Y + 1.9, 0)), Vector3(0.3, 3.8, 0.3), WOOD_DARK)
-		var top: Vector3 = (lp + rp) * 0.5 + Vector3(0, VISUAL_Y + 3.4, 0)
+			add_box(st, Transform3D(basis, post + Vector3(0, y_base + 1.9, 0)), Vector3(0.3, 3.8, 0.3), WOOD_DARK)
+		var top: Vector3 = (lp + rp) * 0.5 + Vector3(0, y_base + 3.4, 0)
 		var w: float = lp.distance_to(rp) + 0.5
 		add_box(st, Transform3D(basis, top), Vector3(w, 1.0, 0.14), INK)
 		add_box(st, Transform3D(basis, top - Vector3(0, 0.56, 0)), Vector3(w, 0.12, 0.16), colour)
 		for facing in [-1.0, 1.0]:
-			var label := make_label(GATE_NAMES[kind], 72, 0.0085, colour.lightened(0.2))
+			var label := make_label(names_map[kind], 72, 0.0085, colour.lightened(0.2))
 			var look: Vector3 = -forward * facing
 			label.transform = Transform3D(Basis.looking_at(look, Vector3.UP), top + Vector3(0, 0.02, 0) - look * 0.09)
 			add_child(label)
 	for v in kickers:
 		add_sign(st, index_of(Vector2(v.x, v.y)) - int(v.w) - 8, "JUMP")
+	for k in kickers_t:
+		add_sign(st, index_at_t(float(k["t"])) - int(k["run_up"]) - 8, str(k.get("sign", "JUMP")))
 	for v in whoops:
 		add_sign(st, index_of(Vector2(v.x, v.y)) - 10, "BUMPS")
+	for w in whoops_t:
+		add_sign(st, index_at_t(float(w["t"])) - 10, str(w.get("sign", "BUMPS")))
 	for v in fords:
 		add_sign(st, index_of(Vector2(v.x, v.y)) - int(v.z / 2.0) - 8, "SPLASH")
+	for f in fords_t:
+		add_sign(st, index_at_t(float(f["t"])) - int(float(f["length"]) / 2.0) - 8, str(f.get("sign", "SPLASH")))
+	for br in bridge_spans:
+		add_sign(st, index_at_t(float(br["start_t"])) - 8, "BRIDGE")
 	st.generate_normals()
 	add_mesh("Signs", st, flat_material())
 
@@ -1120,20 +1466,26 @@ func build_scenery() -> void:
 		add_mesh("Scenery", st, material)
 
 func place_scenery(p: Vector3) -> void:
-	var i: int = nearest_index(p, 3)
+	var i: int = nearest_index(p, 3, false)
 	if i < 0:
 		return
 	var off: float = lateral(i, p)
 	var clear: float = absf(off) - half_width(i, off)
 	if clear < 2.2 or clear > scenery_reach:
 		return
+	# When a track has bridges, verify clearance against ALL nearby road passes so props never block an underpass or pierce a bridge
+	if not bridge_spans.is_empty():
+		var min_c: float = min_clearance_2d(p, 2)
+		if min_c < 2.4:
+			return
+		clear = minf(clear, min_c)
 	# Keep the pit buildings and the grandstand clear
 	if has_pit_lane():
 		var along: int = pit_along(i)
 		if along <= pit_span() + 8 and off * pit_side > 0.0 and clear < GARAGE_SETBACK + 9.0:
 			return
 		var to_finish: int = posmod(i - finish_index + 30, count)
-		if to_finish < 56 and off * pit_side < 0.0 and clear < 12.0:
+		if to_finish < 56 and off * pit_side < 0.0 and clear < 16.0:
 			return
 	var away: Vector3 = p - path[i]
 	away.y = 0.0
@@ -1142,6 +1494,8 @@ func place_scenery(p: Vector3) -> void:
 	var ground: Vector3 = Vector3(p.x, VISUAL_Y, p.z)
 	var st: SurfaceTool = chunk_tool(p)
 	var roll: float = rng.randf()
+	if place_theme_scenery(st, ground, i, clear, max_height, roll):
+		return
 	match kinds[i]:
 		SURF_TARMAC:
 			if roll < 0.1 and max_height > 4.5:
@@ -1186,9 +1540,14 @@ func place_scenery(p: Vector3) -> void:
 			elif roll < 0.6:
 				add_rock(st, ground, Vector3(0.6, 0.45, 0.6) * rng.randf_range(0.6, 1.2), ROCK.darkened(rng.randf() * 0.2))
 
+func place_theme_scenery(_st: SurfaceTool, _ground: Vector3, _i: int, _clear: float, _max_height: float, _roll: float) -> bool:
+	return false
+
 # Tumbleweeds bowling across the desert. Just for show: they pass straight through the cars.
 
 func build_tumbleweeds() -> void:
+	if theme_id != "" and theme_id != "egypt":
+		return
 	var desert: Array[int] = []
 	for i in count:
 		if kinds[i] == SURF_SAND and i % 20 == 0:
@@ -1234,9 +1593,10 @@ func make_waypoints() -> void:
 	var start: int = pole_index + 6
 	for k in total:
 		var i: int = loop_index(start + int(round(k * float(count) / total)))
-		waypoints.append(path[i])
+		var wp: Vector3 = path[i] + Vector3(0, heights[i], 0)
+		waypoints.append(wp)
 		var through: float = base_w[i] + pit_extra(i) - PIT_LANE_WIDTH + FAST_LANE
-		pit_waypoints.append(path[i] + rights[i] * pit_side * maxf(through, 0.0) if pit_extra(i) > 0.0 else path[i])
+		pit_waypoints.append(wp + rights[i] * pit_side * maxf(through, 0.0) if pit_extra(i) > 0.0 else wp)
 	if ai_vehicle != null:
 		ai_vehicle.waypoints = waypoints
 

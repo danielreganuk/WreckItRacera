@@ -177,21 +177,32 @@ func run_start_lights(delta: float) -> void:
 
 # Positions and laps
 
-# Nearest point on the closed waypoint loop, as segment index plus fraction along it
-func path_param(pos: Vector3) -> float:
-	var best_d: float = INF
+# Nearest point on the closed waypoint loop, as segment index plus fraction along it.
+# Uses 3D distance (with vertical separation weighted strongly) so tracks with bridges over
+# other parts of the track never confuse upper and lower levels.
+func path_param(pos: Vector3, hint_s: float = -1.0) -> float:
+	var best_score: float = INF
 	var best_s: float = 0.0
 	var n: int = track.size()
 	for i in n:
 		var a: Vector3 = track[i]
 		var ab: Vector3 = track[(i + 1) % n] - a
 		var ap: Vector3 = pos - a
-		ab.y = 0.0
-		ap.y = 0.0
-		var t: float = clampf(ap.dot(ab) / ab.length_squared(), 0.0, 1.0)
-		var d: float = (ap - ab * t).length_squared()
-		if d < best_d:
-			best_d = d
+		var ab2 := Vector2(ab.x, ab.z)
+		var ap2 := Vector2(ap.x, ap.z)
+		var len_sq: float = maxf(ab2.length_squared(), 0.0001)
+		var t: float = clampf(ap2.dot(ab2) / len_sq, 0.0, 1.0)
+		var closest: Vector3 = a + ab * t
+		var dx: float = pos.x - closest.x
+		var dz: float = pos.z - closest.z
+		var dy: float = (pos.y - 0.5) - closest.y
+		var score: float = dx * dx + dz * dz + (dy * 3.5) * (dy * 3.5)
+		if hint_s >= 0.0:
+			var ds: float = absf(wrapf((i + t) - hint_s, -n / 2.0, n / 2.0))
+			if ds > 8.0:
+				score += (ds - 8.0) * 6.0
+		if score < best_score:
+			best_score = score
 			best_s = i + t
 	return best_s
 
@@ -204,7 +215,7 @@ func update_progress() -> void:
 			# Down the strip, scaled so the finish line is one lap
 			progress[car] = sprint.progress_at(car.sphere.global_position) * n
 		else:
-			var s := path_param(car.sphere.global_position)
+			var s := path_param(car.sphere.global_position, last_s[car])
 			progress[car] += wrapf(s - last_s[car], -n / 2.0, n / 2.0)
 			last_s[car] = s
 		# A lap counts once, the first time the car gets past the line going forwards
