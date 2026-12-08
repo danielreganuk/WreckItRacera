@@ -16,6 +16,17 @@ const LIGHT_INTERVAL: float = 0.9          # a new pair of lights every this man
 const LIGHTS_OUT_DELAY := Vector2(0.5, 1.6) # random hold with all five lit, like F1
 @export var finish_line := Vector3(3.746, 0, 3.746)   # under the start arch
 
+const VEHICLE_SCENE := preload("res://scenes/vehicle.tscn")
+const AI_GARAGE_ORDER: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7]
+const RALLY_RIVAL_PAINTS: Array[Color] = [
+	Color(0.70, 0.82, 1.0),
+	Color(0.92, 0.24, 0.22),
+	Color(0.24, 0.82, 0.44),
+	Color(0.98, 0.72, 0.14),
+	Color(0.78, 0.34, 0.94),
+	Color(0.18, 0.84, 0.86),
+]
+
 @onready var ai_vehicle: Vehicle = $AIVehicle
 @onready var player: Vehicle = $Vehicle
 
@@ -53,14 +64,19 @@ var pit_stop: PitStop
 var wrong_way_for: float = 0.0   # how long the player has been facing back down the track
 
 func _ready() -> void:
-	var settings := RaceSettings.ai_settings()
-	ai_vehicle.ai_max_throttle = settings["max_throttle"]
-	ai_vehicle.ai_steer_gain = settings["steer_gain"]
-	ai_vehicle.ai_corner_caution = settings["corner_caution"]
-	ai_vehicle.ai_aim_error = settings["aim_error"]
 	sprint = get_tree().get_first_node_in_group("sprint_track") as StripBuilder
+	var circuit := get_node_or_null("Track") as CircuitBuilder
 	lap_limit = 1 if sprint != null else RaceSettings.laps
-	player.use_car(RaceSettings.car)
+
+	# Capture track waypoints and default scene slots before adjusting the AI grid
+	track = ai_vehicle.waypoints.duplicate()
+	var slot0_pos: Vector3 = ai_vehicle.global_position
+	var slot0_yaw: float = ai_vehicle.get_node("Container").rotation.y
+	var slot1_pos: Vector3 = player.global_position
+	var slot1_yaw: float = player.get_node("Container").rotation.y
+
+	player.use_car(RaceSettings.car, RaceSettings.formula_livery)
+	setup_ai_grid(circuit, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
 
 	hud = preload("res://scripts/race-hud.gd").new()
 	add_child(hud)
@@ -84,7 +100,6 @@ func _ready() -> void:
 		hud.hide_items()
 		on_slots_finished([])
 
-	track = ai_vehicle.waypoints
 	setup_minimap()
 	finish_s = path_param(finish_line)
 	for car in vehicles():
@@ -102,6 +117,157 @@ func _ready() -> void:
 
 	lights_out_at = LIGHT_INTERVAL * 5 + randf_range(LIGHTS_OUT_DELAY.x, LIGHTS_OUT_DELAY.y)
 	update_hud()
+
+func setup_ai_grid(circuit: CircuitBuilder, slot0_pos: Vector3, slot0_yaw: float, slot1_pos: Vector3, slot1_yaw: float) -> void:
+	var target_ai: int = clampi(RaceSettings.ai_count, RaceSettings.MIN_AI, RaceSettings.MAX_AI)
+	var settings := RaceSettings.ai_settings()
+	var f1_grid: bool = RaceSettings.is_f1_track() or RaceSettings.car == RaceSettings.FORMULA_CAR_INDEX
+
+	if target_ai == 0:
+		if ai_vehicle != null:
+			ai_vehicle.remove_from_group("vehicles")
+			remove_child(ai_vehicle)
+			ai_vehicle.queue_free()
+			ai_vehicle = null
+		var pole_slot: Transform3D = grid_slot_transform(0, target_ai, circuit, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
+		place_car_at_slot(player, pole_slot)
+	else:
+		var ai_cars: Array[Vehicle] = [ai_vehicle]
+		for extra in range(1, target_ai):
+			var car := VEHICLE_SCENE.instantiate() as Vehicle
+			car.name = "AIVehicle_%d" % (extra + 1)
+			car.ai_controlled = true
+			car.car_number = str(extra + 2)
+			car.paint_color = RALLY_RIVAL_PAINTS[extra % RALLY_RIVAL_PAINTS.size()]
+			add_child(car)
+			car.owner = self
+			ai_cars.append(car)
+
+		# Build ordered F1 liveries skipping the player's livery first so rivals wear distinct team colours
+		var livery_pool: Array[int] = []
+		var total_liveries: int = RaceSettings.FORMULA_LIVERIES.size()
+		for i in total_liveries:
+			if i != RaceSettings.formula_livery:
+				livery_pool.append(i)
+		livery_pool.append(RaceSettings.formula_livery)
+
+		for idx in ai_cars.size():
+			var car: Vehicle = ai_cars[idx]
+			car.car_number = str(idx + 2)
+			if f1_grid:
+				car.use_car(RaceSettings.FORMULA_CAR_INDEX, livery_pool[idx % livery_pool.size()])
+			elif target_ai > 1 and idx > 0:
+				var car_pick: int = AI_GARAGE_ORDER[idx % AI_GARAGE_ORDER.size()]
+				if car_pick == RaceSettings.FORMULA_CAR_INDEX:
+					car.use_car(car_pick, livery_pool[idx % livery_pool.size()])
+				else:
+					car.use_car(car_pick)
+
+			var spread: float = 0.0
+			if target_ai > 1:
+				spread = remap(float(idx) / float(target_ai - 1), 0.0, 1.0, 0.03, -0.05)
+			car.ai_max_throttle = clampf(float(settings["max_throttle"]) + spread, 0.45, 0.99)
+			car.ai_steer_gain = float(settings["steer_gain"])
+			car.ai_corner_caution = float(settings["corner_caution"])
+			car.ai_aim_error = maxf(0.15, float(settings["aim_error"]) + (0.12 if idx % 2 == 1 else -0.08))
+
+			# Keep audio balanced when racing large multi-car grids
+			if target_ai >= 3:
+				var db_cap: float = lerpf(-4.0, -11.0, clampf(float(target_ai - 2) / 9.0, 0.0, 1.0))
+				for sound_name in ["EngineSound", "ScreechSound"]:
+					var player3d := car.get_node_or_null("Container/" + sound_name) as AudioStreamPlayer3D
+					if player3d != null:
+						player3d.max_db = db_cap
+
+			var slot: Transform3D = grid_slot_transform(idx, target_ai, circuit, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
+			place_car_at_slot(car, slot)
+			if sprint != null:
+				var local_pos: Vector3 = sprint.to_local(slot.origin)
+				car.waypoints = sprint.route_from(local_pos.x, -local_pos.z)
+				car.ai_waypoint = 0
+			else:
+				car.waypoints = track
+				if track.size() >= 2:
+					var start_s: float = path_param(car.sphere.global_position)
+					car.ai_waypoint = (int(floor(start_s)) + 1) % track.size()
+			car.ai_offset_ready = false
+
+		var player_slot: Transform3D = grid_slot_transform(target_ai, target_ai, circuit, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
+		place_car_at_slot(player, player_slot)
+
+	var view := get_node_or_null("View") as Node3D
+	if view != null and player != null:
+		view.global_position = player.global_position
+
+func place_car_at_slot(car: Vehicle, slot: Transform3D) -> void:
+	car.global_position = slot.origin
+	car.sphere.position = Vector3.ZERO
+	car.sphere.linear_velocity = Vector3.ZERO
+	car.sphere.angular_velocity = Vector3.ZERO
+	car.vehicle_model.position = Vector3(0, -0.65, 0)
+	var forward: Vector3 = slot.basis.z
+	car.vehicle_model.rotation = Vector3(0.0, atan2(forward.x, forward.z), 0.0)
+	car.prev_position = car.vehicle_model.position
+	car.raycast.position = Vector3.ZERO
+
+func grid_slot_transform(k: int, target_ai: int, circuit: CircuitBuilder, slot0_pos: Vector3, slot0_yaw: float, slot1_pos: Vector3, slot1_yaw: float) -> Transform3D:
+	if circuit != null:
+		return circuit.grid_transform(k)
+	if sprint != null:
+		return sprint.grid_transform(k)
+	if target_ai <= 1:
+		if k == 0:
+			return Transform3D(Basis(Vector3.UP, slot0_yaw), slot0_pos)
+		return Transform3D(Basis(Vector3.UP, slot1_yaw), slot1_pos)
+	# GridMap / StageBuilder tracks: walk backwards along the waypoint loop in staggered 2-wide rows
+	if track.size() < 2:
+		var fallback_b := Basis(Vector3.UP, slot0_yaw)
+		return Transform3D(fallback_b, slot0_pos - fallback_b.z * (3.6 * k))
+	var s0: float = path_param(slot0_pos)
+	var back_dist: float = 3.6 * float(k)
+	var sampled: Dictionary = sample_track_backwards(s0, back_dist)
+	var pos: Vector3 = sampled["pos"]
+	var fwd: Vector3 = sampled["fwd"]
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var side: float = 1.15 if k % 2 == 0 else -1.15
+	return Transform3D(Basis.looking_at(-fwd, Vector3.UP), Vector3(pos.x, slot0_pos.y, pos.z) + right * side)
+
+func sample_track_backwards(start_s: float, dist: float) -> Dictionary:
+	var n: int = track.size()
+	var idx: int = posmod(int(floor(start_s)), n)
+	var frac: float = start_s - floor(start_s)
+	var a: Vector3 = track[idx]
+	var b: Vector3 = track[(idx + 1) % n]
+	var cur: Vector3 = a.lerp(b, frac)
+	var remaining: float = dist
+	var seg_dir: Vector3 = (b - a)
+	seg_dir.y = 0.0
+	if seg_dir.length() < 0.01:
+		seg_dir = Vector3.FORWARD
+	else:
+		seg_dir = seg_dir.normalized()
+	var steps: int = 0
+	while remaining > 0.001 and steps < n * 2:
+		var seg_start: Vector3 = track[idx]
+		var back_vec: Vector3 = seg_start - cur
+		back_vec.y = 0.0
+		var seg_len: float = back_vec.length()
+		if seg_len >= remaining and seg_len > 0.001:
+			cur = cur.lerp(seg_start, remaining / seg_len)
+			var nxt: Vector3 = track[(idx + 1) % n]
+			seg_dir = nxt - seg_start
+			seg_dir.y = 0.0
+			seg_dir = seg_dir.normalized() if seg_dir.length() > 0.01 else Vector3.FORWARD
+			break
+		remaining -= seg_len
+		cur = seg_start
+		idx = posmod(idx - 1, n)
+		var nxt2: Vector3 = track[(idx + 1) % n]
+		seg_dir = nxt2 - track[idx]
+		seg_dir.y = 0.0
+		seg_dir = seg_dir.normalized() if seg_dir.length() > 0.01 else Vector3.FORWARD
+		steps += 1
+	return {"pos": cur, "fwd": seg_dir}
 
 # Fuel on: every car burns it; refill in the pits, or from cans where there are none
 func setup_fuel() -> void:
@@ -281,7 +447,8 @@ func setup_minimap() -> void:
 			for i in range(0, cb.path.size(), step):
 				pts.append(Vector2(cb.path[i].x, cb.path[i].z))
 			bridges = cb.bridge_spans
-			accent = cb.bridge_style.get("accent", UIStyle.YELLOW)
+			var cfg: Dictionary = TrackCatalog.get_config(cb.theme_id)
+			accent = cfg.get("accent", cb.bridge_style.get("accent", UIStyle.YELLOW))
 	if pts.size() < 2 and track.size() >= 2:
 		for p in track:
 			pts.append(Vector2(p.x, p.z))

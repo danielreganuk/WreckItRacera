@@ -70,13 +70,22 @@ func setup(race_node: Node3D, race_hud, pit_track: CircuitBuilder, player_car: V
 	hud = race_hud
 	track = pit_track
 	player = player_car
+	var ai_box_count: int = maxi(track.box_indices.size() - 1, 1)
+	var ai_idx: int = 0
 	for car in race.vehicles():
 		if not race.is_ancestor_of(car):
 			continue
 		var state := CarState.new()
-		state.box = 0 if car == player else 1
+		if car == player:
+			state.box = 0
+		else:
+			state.box = 1 + (ai_idx % ai_box_count)
+			ai_idx += 1
 		state.last_index = track.track_index(car.sphere.global_position)
 		states[car] = state
+	crew_hops.clear()
+	for _k in track.crews.size():
+		crew_hops.append(0.0)
 	for crew in track.crews:
 		for member in crew:
 			crew_base[member] = member.position
@@ -100,12 +109,49 @@ func _physics_process(delta: float) -> void:
 		if state.holding:
 			hold(car, state, delta)
 		elif not state.stopped and race.racing and not race.finish_order.has(car) and in_lane:
-			if car == player or state.wants_pit:
+			if car == player:
 				var box: Transform3D = track.box_transform(state.box)
 				var along: float = (p - box.origin).dot(box.basis.z)
 				if along > -4.0 and along < 2.0:
 					begin_stop(car, state)
+			elif state.wants_pit:
+				var chosen_box: int = pick_ai_box(car, state, p)
+				if chosen_box >= 0:
+					state.box = chosen_box
+					begin_stop(car, state)
 	animate_crews(delta)
+
+func box_busy(box_idx: int, ignore_car: Vehicle) -> bool:
+	for other in states:
+		if other != ignore_car and states[other].holding and states[other].box == box_idx:
+			return true
+	return false
+
+func pick_ai_box(car: Vehicle, state: CarState, p: Vector3) -> int:
+	var candidates: Array[int] = [state.box]
+	for b in range(1, track.box_indices.size()):
+		if b != state.box:
+			candidates.append(b)
+	for b in candidates:
+		if b < 1 or b >= track.box_indices.size() or box_busy(b, car):
+			continue
+		var box: Transform3D = track.box_transform(b)
+		var along: float = (p - box.origin).dot(box.basis.z)
+		if along > -4.0 and along < 2.0:
+			return b
+	return -1
+
+func update_ai_pit_note() -> void:
+	var count: int = 0
+	for car in states:
+		if car != player and states[car].holding:
+			count += 1
+	if count <= 0:
+		hud.set_pit_note("")
+	elif count == 1:
+		hud.set_pit_note("RIVAL IN THE PITS")
+	else:
+		hud.set_pit_note("%d RIVALS IN THE PITS" % count)
 
 # Coming down to the pit entry: will the fuel last?
 func check_decision(car: Vehicle, state: CarState, index: int) -> void:
@@ -150,7 +196,7 @@ func begin_stop(car: Vehicle, state: CarState) -> void:
 			RaceSettings.Difficulty.HARD: Vector2(2.8, 3.8)}
 		var range_for: Vector2 = times[RaceSettings.difficulty]
 		state.stop_time = randf_range(range_for.x, range_for.y)
-		hud.set_pit_note("RIVAL IN THE PITS")
+		update_ai_pit_note()
 
 # Parked in the box: still, square to the lane, and refuelling
 func hold(car: Vehicle, state: CarState, delta: float) -> void:
@@ -184,7 +230,7 @@ func release(car: Vehicle, state: CarState) -> void:
 		car.controls_locked = false
 	if car != player:
 		state.wants_pit = false
-		hud.set_pit_note("")
+		update_ai_pit_note()
 
 # The player's stop: the needle sweeps to and fro across the gauge, the green zone somewhere on it
 
@@ -302,11 +348,12 @@ func play(stream: AudioStream, pitch: float) -> void:
 	sound.play()
 
 # The crew bounce about while their car is in, and jump when a job is done
-var crew_hops: Array[float] = [0.0, 0.0]
+var crew_hops: Array[float] = []
 var crew_clock: float = 0.0
 
 func hop_crew(box: int) -> void:
-	crew_hops[box] = 1.0
+	if box >= 0 and box < crew_hops.size():
+		crew_hops[box] = 1.0
 
 func animate_crews(delta: float) -> void:
 	crew_clock += delta
