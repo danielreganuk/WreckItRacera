@@ -9,6 +9,14 @@ extends CircuitBuilder
 var theme_cfg: Dictionary = {}
 var glow_st: SurfaceTool
 var has_glow_geometry: bool = false
+var tesco_shrub: Array
+
+const TESCO_BLUE := Color(0.02, 0.30, 0.72)
+const TESCO_RED := Color(0.88, 0.10, 0.15)
+const TESCO_GLASS := Color(0.24, 0.39, 0.49)
+const TESCO_FRAME := Color(0.48, 0.52, 0.55)
+const TESCO_PARKING := [Rect2(23, -33, 21, 70), Rect2(61, -20, 18, 56)]
+const TESCO_DELIVERY_YARD := Rect2(104, -25, 17, 64)
 
 func _enter_tree() -> void:
 	theme_cfg = TrackCatalog.get_config(track_id)
@@ -80,6 +88,19 @@ func add_glow_box(xform: Transform3D, size: Vector3, colour: Color) -> void:
 	add_box(glow_st, xform, size, colour)
 	has_glow_geometry = true
 
+func ground_material() -> Material:
+	var material := super() as ShaderMaterial
+	if theme_id == "tesco":
+		var lots := {
+			"tesco_main_lot": TESCO_PARKING[0],
+			"tesco_overflow_lot": TESCO_PARKING[1],
+			"tesco_delivery_yard": TESCO_DELIVERY_YARD,
+		}
+		for parameter in lots:
+			var area: Rect2 = lots[parameter]
+			material.set_shader_parameter(parameter, Vector4(area.position.x, area.position.y, area.end.x, area.end.y))
+	return material
+
 # Per-cell themed procedural scenery (replaces generic pines/rocks from base CircuitBuilder)
 func place_theme_scenery(st: SurfaceTool, ground: Vector3, i: int, clear: float, max_height: float, roll: float) -> bool:
 	match theme_id:
@@ -116,15 +137,19 @@ func place_theme_scenery(st: SurfaceTool, ground: Vector3, i: int, clear: float,
 				add_space_dome(st, ground)
 			return true
 		"tesco":
-			if roll < 0.06 and clear > 3.2 and clear < 14.0 and max_height > 2.2:
-				add_parked_car(st, ground)
-			elif roll < 0.095 and clear > 4.0 and max_height > 6.5:
+			var spot := Vector2(ground.x, ground.z)
+			if Rect2(-30, -32, 23, 72).has_point(spot) or Rect2(11, -10, 12, 36).has_point(spot):
+				return true
+			if TESCO_DELIVERY_YARD.grow(2.0).has_point(spot):
+				return true
+			for car_park in TESCO_PARKING:
+				if car_park.grow(2.0).has_point(spot):
+					return true
+			if roll < 0.040 and clear > 4.0 and max_height > 6.5:
 				add_floodlight_pole(st, ground)
-			elif roll < 0.125 and clear > 5.0 and max_height > 3.0:
-				add_trolley_shelter(st, ground)
-			elif roll < 0.18 and clear < 6.0:
+			elif roll < 0.12 and clear < 6.0:
 				add_traffic_cone(st, ground)
-			elif roll < 0.23 and clear > 6.0:
+			elif roll < 0.17 and clear > 7.0:
 				add_hedgerow(st, ground)
 			return true
 		"volcano":
@@ -309,85 +334,107 @@ func build_space_landmarks(st: SurfaceTool) -> void:
 # 2. TESCO CAR PARK — BRITISH SUPERSTORE & MULTI-STOREY RAMP
 # ==============================================================================
 func build_tesco_landmarks(st: SurfaceTool) -> void:
-	var tesco_blue := Color(0.02, 0.30, 0.72)
-	var tesco_red := Color(0.90, 0.11, 0.15)
-	var wall_white := Color(0.90, 0.91, 0.93)
+	var cladding := SurfaceTool.new()
+	cladding.begin(Mesh.PRIMITIVE_TRIANGLES)
+	cladding.set_smooth_group(-1)
+	var glass := SurfaceTool.new()
+	glass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	glass.set_smooth_group(-1)
+	var paving := SurfaceTool.new()
+	paving.begin(Mesh.PRIMITIVE_TRIANGLES)
+	paving.set_smooth_group(-1)
+	var wall_white := Color(0.81, 0.83, 0.84)
 	var roof_grey := Color(0.36, 0.39, 0.44)
-	var glass_blue := Color(0.42, 0.68, 0.86)
 
-	# MASSIVE TESCO EXTRA SUPERSTORE building facing the start/finish straight on the -X side (x = -19)
 	var store_x: float = -21.0
 	var store_z: float = 4.0
 	var store_len: float = 64.0
 	var store_depth: float = 16.0
 	var store_h: float = 8.4
 	var store_base := Vector3(store_x, VISUAL_Y, store_z)
-	# Concrete pavement apron outside the store
-	add_box(st, Transform3D(Basis(), Vector3(-11.0, VISUAL_Y + 0.02, store_z)), Vector3(6.5, 0.06, store_len + 8.0), Color(0.70, 0.71, 0.74))
-	# Main superstore warehouse body
-	add_box(st, Transform3D(Basis(), store_base + Vector3(0, store_h * 0.5, 0)), Vector3(store_depth, store_h, store_len), wall_white)
-	# Dark roof & rooftop HVAC units
-	add_box(st, Transform3D(Basis(), store_base + Vector3(0, store_h + 0.25, 0)), Vector3(store_depth + 0.8, 0.5, store_len + 0.8), roof_grey)
+	add_box(paving, Transform3D(Basis(), Vector3(-11.0, VISUAL_Y + 0.02, store_z)), Vector3(6.5, 0.06, store_len + 8.0), Color(0.62, 0.63, 0.64))
+	add_box(cladding, Transform3D(Basis(), store_base + Vector3(0, store_h * 0.5, 0)), Vector3(store_depth, store_h, store_len), wall_white)
+	add_box(cladding, Transform3D(Basis(), store_base + Vector3(0, store_h + 0.16, 0)), Vector3(store_depth + 0.8, 0.32, store_len + 0.8), roof_grey)
 	for hz in [-18.0, -4.0, 10.0, 22.0]:
-		add_box(st, Transform3D(Basis(), store_base + Vector3(-1.0, store_h + 1.1, hz)), Vector3(4.2, 1.3, 3.2), Color(0.62, 0.64, 0.68))
-	# Iconic Tesco royal-blue fascia band along the front wall (+X face at store_x + store_depth/2 = -13.0)
+		var unit := store_base + Vector3(-2, store_h + 0.75, hz)
+		add_box(st, Transform3D(Basis(), unit), Vector3(3.4, 0.9, 2.6), TESCO_FRAME)
+		for slat in 5:
+			add_box(st, Transform3D(Basis(), unit + Vector3(1.71, slat * 0.12 - 0.24, 0)), Vector3(0.05, 0.045, 2.15), roof_grey.darkened(0.35))
+		add_cone(st, unit + Vector3(0, 0.44, 0), 0.74, 0.74, 0.035, 16, roof_grey)
+		for strip in [-0.32, 0.0, 0.32]:
+			add_box(st, Transform3D(Basis(), unit + Vector3(0, 0.49, strip)), Vector3(1.25, 0.04, 0.055), TESCO_FRAME)
 	var front_x: float = store_x + store_depth * 0.5
-	add_box(st, Transform3D(Basis(), Vector3(front_x + 0.15, VISUAL_Y + 6.9, store_z)), Vector3(0.35, 2.2, store_len + 0.4), tesco_blue)
-	add_box(st, Transform3D(Basis(), Vector3(front_x + 0.28, VISUAL_Y + 5.75, store_z)), Vector3(0.25, 0.26, store_len + 0.4), tesco_red)
-	# White sign backing board in the centre of the fascia
-	add_box(st, Transform3D(Basis(), Vector3(front_x + 0.35, VISUAL_Y + 7.0, store_z)), Vector3(0.25, 2.5, 26.0), Color(0.98, 0.98, 0.99))
-	# Signature Tesco blue chevrons under the wordmark
-	for cz in range(-9, 10, 3):
-		add_box(st, Transform3D(Basis(), Vector3(front_x + 0.52, VISUAL_Y + 6.1, store_z + cz * 1.1)), Vector3(0.12, 0.22, 1.6), tesco_blue)
-	# Glass entrance lobby & sliding doors protruding towards the car park
-	add_box(st, Transform3D(Basis(), Vector3(front_x + 2.0, VISUAL_Y + 2.2, store_z)), Vector3(4.0, 4.4, 16.0), glass_blue)
-	add_box(st, Transform3D(Basis(), Vector3(front_x + 2.2, VISUAL_Y + 4.5, store_z)), Vector3(4.6, 0.55, 17.5), tesco_blue)
-	add_box(st, Transform3D(Basis(), Vector3(front_x + 4.05, VISUAL_Y + 1.8, store_z)), Vector3(0.16, 3.4, 6.0), Color(0.18, 0.32, 0.48))
-	# Storefront windows & pillars
-	for wz in [-24.0, -15.0, 15.0, 24.0]:
-		add_box(st, Transform3D(Basis(), Vector3(front_x + 0.12, VISUAL_Y + 2.5, store_z + wz)), Vector3(0.2, 3.6, 6.2), glass_blue)
-	# Big bold 3D TESCO EXTRA signage facing the track (+X)
-	var tesco_lbl := make_label("TESCO", 170, 0.015, tesco_red)
-	tesco_lbl.transform = Transform3D(Basis.looking_at(Vector3.LEFT, Vector3.UP), Vector3(front_x + 0.62, VISUAL_Y + 7.25, store_z - 3.2))
-	add_child(tesco_lbl)
-	var extra_lbl := make_label("extra", 130, 0.014, tesco_blue)
-	extra_lbl.transform = Transform3D(Basis.looking_at(Vector3.LEFT, Vector3.UP), Vector3(front_x + 0.62, VISUAL_Y + 7.1, store_z + 7.4))
-	add_child(extra_lbl)
-	var slogan := make_label("EVERY LITTLE HELPS  ·  CLUBCARD PRICES", 64, 0.009, Color.WHITE)
-	slogan.transform = Transform3D(Basis.looking_at(Vector3.LEFT, Vector3.UP), Vector3(front_x + 4.58, VISUAL_Y + 4.5, store_z))
-	add_child(slogan)
+	add_box(cladding, Transform3D(Basis(), Vector3(front_x + 0.15, VISUAL_Y + 6.9, store_z)), Vector3(0.35, 2.2, store_len + 0.4), TESCO_BLUE)
+	add_box(st, Transform3D(Basis(), Vector3(front_x + 0.28, VISUAL_Y + 5.75, store_z)), Vector3(0.25, 0.14, store_len + 0.4), TESCO_RED)
+	add_box(st, Transform3D(Basis(), Vector3(front_x + 0.35, VISUAL_Y + 6.92, store_z)), Vector3(0.25, 2.26, 17.0), Color(0.98, 0.98, 0.99))
+	for stripe in 5:
+		add_box(st, Transform3D(Basis(), Vector3(front_x + 0.51, VISUAL_Y + 6.20, store_z + 0.9 + stripe * 1.22)), Vector3(0.08, 0.10, 0.91), TESCO_BLUE)
 
-	# TESCO PETROL / CLICK+COLLECT canopy towering over the Pit Lane (+X side!)
+	var front := Transform3D(Basis(), Vector3(front_x, VISUAL_Y, store_z))
+	add_box(st, front.translated_local(Vector3(0.08, 0.34, 0)), Vector3(0.3, 0.68, store_len), roof_grey)
+	for wz in [-24.0, -15.0, 15.0, 24.0]:
+		add_tesco_windows(st, glass, front.translated_local(Vector3(0.21, 0.70, wz)), 7.2, 3.6, 4)
+	var lobby := front.translated_local(Vector3(3.35, 0, 0))
+	add_tesco_windows(st, glass, lobby, 14.4, 3.9, 8)
+	for z in [-1.8, 1.8]:
+		add_box(st, lobby.translated_local(Vector3(0.15, 1.07, z)), Vector3(0.09, 0.10, 1.42), TESCO_FRAME)
+		add_box(st, lobby.translated_local(Vector3(0.12, 0.18, z)), Vector3(0.10, 0.28, 1.72), TESCO_FRAME.darkened(0.18))
+	for side in [-1.0, 1.0]:
+		var return_wall := Transform3D(Basis(Vector3.UP, -PI * 0.5 * side), front * Vector3(1.71, 0, 7.2 * side))
+		add_tesco_windows(st, glass, return_wall, 3.35, 3.9, 2)
+	for dz in [-6.8, -3.6, 3.6, 6.8]:
+		add_cone(st, lobby * Vector3(0.85, 0.06, dz), 0.09, 0.09, 0.92, 12, TESCO_FRAME)
+	add_box(cladding, front.translated_local(Vector3(1.97, 4.18, 0)), Vector3(4.2, 0.30, 15.4), TESCO_BLUE)
+	add_box(st, front.translated_local(Vector3(3.81, 3.97, 0)), Vector3(0.36, 0.14, 15.2), roof_grey)
+	var tesco_lbl := make_label("TESCO", 170, 0.013, TESCO_RED)
+	tesco_lbl.transform = Transform3D(Basis.looking_at(Vector3.LEFT, Vector3.UP), Vector3(front_x + 0.62, VISUAL_Y + 7.04, store_z + 3.4))
+	add_child(tesco_lbl)
+	var extra_lbl := make_label("extra", 130, 0.012, TESCO_BLUE)
+	extra_lbl.transform = Transform3D(Basis.looking_at(Vector3.LEFT, Vector3.UP), Vector3(front_x + 0.62, VISUAL_Y + 6.96, store_z - 4.1))
+	add_child(extra_lbl)
+	var entrance := make_label("ENTRANCE", 64, 0.006, Color.WHITE)
+	entrance.transform = Transform3D(Basis.looking_at(Vector3.LEFT, Vector3.UP), lobby.origin + Vector3(0.76, 4.17, 0))
+	add_child(entrance)
+
 	var canopy_x: float = 16.5
 	var canopy_z: float = 8.0
-	add_box(st, Transform3D(Basis(), Vector3(canopy_x, VISUAL_Y + 5.2, canopy_z)), Vector3(11.0, 0.9, 34.0), tesco_blue)
-	add_box(st, Transform3D(Basis(), Vector3(canopy_x, VISUAL_Y + 4.7, canopy_z)), Vector3(11.2, 0.22, 34.2), tesco_red)
+	add_box(cladding, Transform3D(Basis(), Vector3(canopy_x, VISUAL_Y + 5.12, canopy_z)), Vector3(11.0, 0.72, 34.0), TESCO_BLUE)
+	add_box(st, Transform3D(Basis(), Vector3(canopy_x, VISUAL_Y + 4.73, canopy_z)), Vector3(11.1, 0.10, 34.1), TESCO_RED)
+	add_box(st, Transform3D(Basis(), Vector3(canopy_x, VISUAL_Y + 4.65, canopy_z)), Vector3(10.8, 0.12, 33.8), wall_white)
+	for z in range(-7, 25, 4):
+		for x in [canopy_x - 3.4, canopy_x + 3.4]:
+			add_glow_box(Transform3D(Basis(), Vector3(x, VISUAL_Y + 4.57, float(z))), Vector3(0.25, 0.06, 1.30), Color(0.9, 0.94, 1.0))
 	for px in [canopy_x - 4.6, canopy_x + 4.6]:
 		for pz in [canopy_z - 14.0, canopy_z, canopy_z + 14.0]:
-			add_box(st, Transform3D(Basis(), Vector3(px, VISUAL_Y + 2.4, pz)), Vector3(0.55, 4.8, 0.55), Color(0.86, 0.88, 0.90))
+			var post := Vector3(px, VISUAL_Y, pz)
+			add_cone(st, post, 0.24, 0.24, 4.8, 12, wall_white)
+			add_cone(st, post, 0.34, 0.30, 0.57, 12, TESCO_BLUE)
 	var petrol_lbl := make_label("TESCO PETROL  ·  CLICK + COLLECT", 84, 0.010, Color.WHITE)
 	petrol_lbl.transform = Transform3D(Basis.looking_at(Vector3.RIGHT, Vector3.UP), Vector3(canopy_x - 5.65, VISUAL_Y + 5.2, canopy_z))
 	add_child(petrol_lbl)
 
-	# Crisp painted white parking bay lines across the central car park apron
-	for bay_x in [28.0, 38.0]:
-		for bay_z in range(-28, 36, 4):
-			var p := Vector3(bay_x, VISUAL_Y + 0.015, float(bay_z))
-			if min_clearance_2d(p, 2) > 3.5:
-				add_box(st, Transform3D(Basis(), p), Vector3(5.2, 0.02, 0.16), Color(0.93, 0.93, 0.94))
+	build_tesco_parking(st)
 	# Yellow speed-bump stripes on the road at the whoops
 	for w in whoops_t:
 		var at: int = index_at_t(float(w["t"]))
 		for bump in int(w["count"]):
 			var idx: int = loop_index(at + int(bump * WHOOP_GAP))
-			var b := Basis.looking_at(tangents[idx], Vector3.UP)
-			add_box(st, Transform3D(b, path[idx] + Vector3(0, VISUAL_Y + heights[idx] + 0.03, 0)), Vector3(left_w[idx] + right_w[idx] - 0.8, 0.04, 0.9), Color(1.0, 0.80, 0.08))
+			var a := cross_section(idx, true)
+			var b := cross_section(loop_index(idx + 1), true)
+			var lift := Vector3.UP * 0.018
+			st.set_color(Color(1.0, 0.80, 0.08))
+			for lane in range(3, 9):
+				add_quad(st, a[lane] + lift, b[lane] + lift, b[lane + 1] + lift, a[lane + 1] + lift)
 
-	# Parked Tesco Delivery Lorries along the east delivery zone (far side of x=98)
+	# Loading bays for the lorries on the east side.
 	for lorry_z in [-18.0, 6.0, 30.0]:
-		var lp := Vector3(112.0, VISUAL_Y, lorry_z)
+		var lp := Vector3(TESCO_DELIVERY_YARD.get_center().x, VISUAL_Y, lorry_z)
 		if min_clearance_2d(lp, 2) > 4.0:
 			add_tesco_lorry(st, lp, PI * 0.5)
+			var paint := Color(0.86, 0.71, 0.32)
+			for side in [-1.0, 1.0]:
+				add_box(st, Transform3D(Basis(), lp + Vector3(0, -0.02, side * 2.1)), Vector3(13.5, 0.01, 0.13), paint)
+			add_box(st, Transform3D(Basis(), lp + Vector3(-6.7, -0.02, 0)), Vector3(0.13, 0.01, 4.2), paint)
 
 	# Yellow-and-black Height Restriction Bar before the Level 2 Multi-Storey Ramp Bridge!
 	if not bridge_spans.is_empty():
@@ -405,19 +452,96 @@ func build_tesco_landmarks(st: SurfaceTool) -> void:
 		warn.transform = Transform3D(Basis.looking_at(-f, Vector3.UP), bar_mid + f * 0.16)
 		add_child(warn)
 
+	for surface in [[cladding, "TescoCladding", TrackMaterials.Finish.CLADDING],
+			[glass, "TescoGlass", TrackMaterials.Finish.GLASS], [paving, "TescoPaving", TrackMaterials.Finish.PAVING]]:
+		var surface_tool: SurfaceTool = surface[0]
+		surface_tool.generate_normals()
+		add_mesh(surface[1], surface_tool, TrackMaterials.structure_material("tesco", TESCO_BLUE, surface[2]))
+
+func add_tesco_windows(st: SurfaceTool, glass: SurfaceTool, xf: Transform3D, length: float, height: float, panes: int) -> void:
+	var step := length / panes
+	for pane in panes:
+		var z := (pane + 0.5) * step - length * 0.5
+		var tint := TESCO_GLASS.lightened(0.035 * (pane % 3))
+		add_box(glass, xf.translated_local(Vector3(0, height * 0.5, z)), Vector3(0.12, height, step - 0.08), tint)
+	for pane in panes + 1:
+		var z := pane * step - length * 0.5
+		add_box(st, xf.translated_local(Vector3(0.045, height * 0.5, z)), Vector3(0.18, height + 0.10, 0.09), TESCO_FRAME)
+	for y in [0.025, height * 0.72, height - 0.025]:
+		add_box(st, xf.translated_local(Vector3(0.05, y, 0)), Vector3(0.18, 0.075, length + 0.09), TESCO_FRAME)
+
+func add_pit_garage_details(st: SurfaceTool, rear: Transform3D, length: float) -> void:
+	if theme_id != "tesco":
+		return
+	add_box(st, rear.translated_local(Vector3(0, 0.26, 0.04)), Vector3(length, 0.52, 0.12), TESCO_FRAME)
+	add_box(st, rear.translated_local(Vector3(0, 2.72, 0.04)), Vector3(length, 0.42, 0.12), TESCO_BLUE)
+	add_box(st, rear.translated_local(Vector3(0, 0.99, 0.06)), Vector3(1.02, 1.98, 0.13), TESCO_FRAME)
+	add_box(st, rear.translated_local(Vector3(0, 1.06, 0.13)), Vector3(0.85, 1.80, 0.04), TESCO_GLASS)
+	add_box(st, rear.translated_local(Vector3(0.27, 0.92, 0.16)), Vector3(0.06, 0.16, 0.04), TESCO_FRAME)
+	for panel in [-0.32, 0.32]:
+		add_box(st, rear.translated_local(Vector3(length * panel, 1.74, 0.05)), Vector3(0.88, 0.68, 0.08), TESCO_GLASS)
+		add_box(st, rear.translated_local(Vector3(length * panel, 1.42, 0.10)), Vector3(0.95, 0.065, 0.12), TESCO_FRAME)
+
+func build_tesco_parking(st: SurfaceTool) -> void:
+	var parking_rng := RandomNumberGenerator.new()
+	parking_rng.seed = scenery_seed
+	var stripe := Color(0.82, 0.83, 0.80)
+	for lot in TESCO_PARKING:
+		var street_x: float = lot.get_center().x
+		for side in [-1.0, 1.0]:
+			var bay_x: float = street_x + (lot.size.x * 0.5 - 3.5) * side
+			var start_z: float = lot.position.y + 4.0
+			var last_bay := -2
+			for bay in int((lot.size.y - 8.0) / 2.8):
+				var at := Vector3(bay_x, VISUAL_Y, start_z + bay * 2.8)
+				if min_clearance_2d(at, 2) < 3.5:
+					continue
+				# Meet the back line at its inner edge without stacking coplanar paint.
+				var line := at + Vector3(-side * 0.0425, -0.02, -1.4)
+				if bay > last_bay + 1:
+					add_box(st, Transform3D(Basis(), line), Vector3(4.715, 0.01, 0.11), stripe)
+				add_box(st, Transform3D(Basis(), line + Vector3(0, 0, 2.8)), Vector3(4.715, 0.01, 0.11), stripe)
+				add_box(st, Transform3D(Basis(), at + Vector3(side * 2.37, -0.02, 0)), Vector3(0.11, 0.01, 2.8), stripe)
+				last_bay = bay
+				var occupied := parking_rng.randf()
+				if occupied < 0.47:
+					var yaw: float = -side * PI * 0.5
+					if parking_rng.randf() < 0.23:
+						yaw += PI
+					add_parked_car(st, at, yaw, parking_rng)
+		var trolley_bay := Vector3(street_x, VISUAL_Y, lot.end.y - 3.0)
+		if min_clearance_2d(trolley_bay, 2) > 4.0:
+			add_trolley_shelter(st, trolley_bay)
+		for n in 6:
+			var crossing := Vector3(street_x - 2.25 + n * 0.9, VISUAL_Y - 0.018, lot.position.y + 1.0)
+			if min_clearance_2d(crossing, 2) > 2.0:
+				add_box(st, Transform3D(Basis(), crossing), Vector3(0.40, 0.012, 2.35), stripe)
+
 func add_tesco_lorry(st: SurfaceTool, pos: Vector3, yaw: float) -> void:
-	var b := Basis(Vector3.UP, yaw)
-	var xf := Transform3D(b, pos)
-	# White trailer with blue & red Tesco stripes
+	var xf := Transform3D(Basis(Vector3.UP, yaw), pos)
 	add_box(st, xf * Transform3D(Basis(), Vector3(0, 2.2, -1.6)), Vector3(2.6, 3.2, 8.8), Color(0.95, 0.96, 0.98))
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 1.3, -1.6)), Vector3(2.66, 0.42, 8.85), Color(0.02, 0.30, 0.72))
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 1.75, -1.6)), Vector3(2.66, 0.22, 8.85), Color(0.90, 0.11, 0.15))
-	# Blue cab
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 1.7, 4.1)), Vector3(2.45, 2.5, 2.4), Color(0.02, 0.30, 0.72))
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 2.15, 5.32)), Vector3(2.1, 1.0, 0.12), Color(0.22, 0.30, 0.42))
-	for wx in [-1.25, 1.25]:
-		for wz in [-4.5, -2.5, 3.8]:
-			add_box(st, xf * Transform3D(Basis(), Vector3(wx, 0.5, wz)), Vector3(0.32, 0.95, 0.95), TYRE)
+	add_box(st, xf.translated_local(Vector3(0, 0.55, -0.65)), Vector3(2.1, 0.42, 10.8), INK)
+	add_box(st, xf.translated_local(Vector3(0, 1.3, -1.6)), Vector3(2.64, 0.20, 8.82), TESCO_BLUE)
+	add_box(st, xf.translated_local(Vector3(0, 1.60, -1.6)), Vector3(2.64, 0.10, 8.82), TESCO_RED)
+	for side in [-1.0, 1.0]:
+		for end in [-5.96, 2.78]:
+			add_box(st, xf.translated_local(Vector3(side * 1.29, 2.23, end)), Vector3(0.10, 3.18, 0.08), TESCO_FRAME)
+		var logo := make_label("TESCO", 105, 0.010, TESCO_RED)
+		logo.transform = xf * Transform3D(Basis.looking_at(Vector3.LEFT * side, Vector3.UP), Vector3(side * 1.34, 2.60, -1.60))
+		add_child(logo)
+	for x in [-0.68, 0.0, 0.68]:
+		add_box(st, xf.translated_local(Vector3(x, 2.22, -6.02)), Vector3(0.055, 3.04, 0.05), TESCO_FRAME)
+	var cab := xf.translated_local(Vector3(0, 0, 4.12))
+	add_tesco_loft(st, cab, Vector3(1.20, 0.48, 1.20), Vector3(1.16, 2.92, 1.08), 0.24, TESCO_BLUE)
+	add_tesco_loft(st, cab, Vector3(1.17, 1.66, 1.12), Vector3(1.125, 2.55, 1.109), 0.19, TESCO_GLASS.darkened(0.37))
+	add_box(st, cab.translated_local(Vector3(0, 1.10, 1.21)), Vector3(1.26, 0.57, 0.08), INK)
+	for row in 4:
+		add_box(st, cab.translated_local(Vector3(0, 0.9 + row * 0.13, 1.26)), Vector3(1.19, 0.044, 0.04), TESCO_FRAME)
+	for side in [-1.0, 1.0]:
+		add_box(st, cab.translated_local(Vector3(side * 0.84, 0.81, 1.20)), Vector3(0.32, 0.19, 0.12), Color(0.89, 0.92, 0.90))
+		add_box(st, cab.translated_local(Vector3(side * 1.30, 2.03, 0.73)), Vector3(0.32, 0.28, 0.14), INK)
+		for z in [-4.7, -3.5, 2.95, 4.64]:
+			add_tesco_wheel(st, xf, side, 1.14, z, 0.52, 0.32)
 
 # ==============================================================================
 # 3. VOLCANO — MAGMA CALDERA
@@ -615,41 +739,122 @@ func add_crystal_cluster(st: SurfaceTool, at: Vector3, col: Color, s: float) -> 
 		var top: Vector3 = at + Vector3(cos(ang) * 0.55 * s, (1.4 + rng.randf() * 1.4) * s, sin(ang) * 0.55 * s)
 		add_tube(st, at + Vector3(cos(ang) * 0.25, 0, sin(ang) * 0.25), top, 0.36 * s, 0.0, 5, col.darkened(k * 0.08))
 
-func add_parked_car(st: SurfaceTool, at: Vector3) -> void:
-	var paints := [Color(0.82, 0.14, 0.14), Color(0.14, 0.36, 0.78), Color(0.76, 0.78, 0.82), Color(0.18, 0.20, 0.24), Color(0.94, 0.94, 0.96), Color(0.18, 0.58, 0.32), Color(0.94, 0.72, 0.14)]
-	var col: Color = paints[rng.randi() % paints.size()]
-	var b := Basis(Vector3.UP, [0.0, PI * 0.5, PI, -PI * 0.5][rng.randi() % 4])
-	var xf := Transform3D(b, at)
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 0.52, 0)), Vector3(1.65, 0.68, 3.4), col)
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 1.04, -0.15)), Vector3(1.42, 0.52, 1.8), col.lightened(0.08))
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 1.05, 0.76)), Vector3(1.32, 0.42, 0.08), Color(0.24, 0.34, 0.46))
+func add_parked_car(st: SurfaceTool, at: Vector3, yaw: float, parking_rng: RandomNumberGenerator) -> void:
+	var paints := [Color(0.68, 0.15, 0.14), Color(0.16, 0.32, 0.58), Color(0.72, 0.74, 0.77),
+		Color(0.21, 0.23, 0.26), Color(0.89, 0.89, 0.86), Color(0.27, 0.44, 0.35), Color(0.83, 0.58, 0.17)]
+	var col: Color = paints[parking_rng.randi() % paints.size()]
+	var size := parking_rng.randf_range(0.88, 1.06)
+	var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), at)
+	var hatch := parking_rng.randf() < 0.60
+	var roof_height := 1.56 if hatch else 1.39
+	var roof_length := 0.88 if hatch else 0.76
+	add_tesco_loft(st, xf, Vector3(0.80, 0.30, 1.90), Vector3(0.91, 0.58, 2.01), 0.24, col.darkened(0.16))
+	add_tesco_loft(st, xf, Vector3(0.91, 0.58, 2.01), Vector3(0.85, 0.91, 1.87), 0.25, col)
+	var cabin := xf.translated_local(Vector3(0, 0, -0.24))
+	add_tesco_loft(st, cabin, Vector3(0.80, 0.90, 1.23), Vector3(0.64, roof_height - 0.09, roof_length), 0.19, TESCO_GLASS.darkened(0.38))
+	add_tesco_loft(st, cabin, Vector3(0.64, roof_height - 0.09, roof_length), Vector3(0.60, roof_height, roof_length - 0.10), 0.17, col)
+	for side in [-1.0, 1.0]:
+		for z in [-1.17, 1.22]:
+			add_tesco_wheel(st, xf, side, 0.83, z, 0.34, 0.23)
+		add_box(st, xf.translated_local(Vector3(side * 0.85, 1.01, 0.75)), Vector3(0.23, 0.12, 0.16), col)
+		add_box(st, xf.translated_local(Vector3(side * 0.63, 0.68, 1.97)), Vector3(0.38, 0.16, 0.065), Color(0.91, 0.94, 0.92))
+		add_box(st, xf.translated_local(Vector3(side * 0.65, 0.72, -1.97)), Vector3(0.30, 0.13, 0.065), TESCO_RED)
+	add_box(st, xf.translated_local(Vector3(0, 0.50, 1.99)), Vector3(0.74, 0.18, 0.055), INK)
+	add_box(st, xf.translated_local(Vector3(0, 0.51, -1.99)), Vector3(0.36, 0.115, 0.055), Color(0.83, 0.64, 0.13))
+
+# Connect two chamfered cross-sections. Their widths and lengths are half-extents.
+func add_tesco_loft(st: SurfaceTool, xf: Transform3D, low: Vector3, high: Vector3, bevel: float, col: Color) -> void:
+	var a := tesco_body_ring(xf, low, bevel)
+	var b := tesco_body_ring(xf, high, bevel)
+	st.set_color(col)
+	for k in a.size():
+		var next := (k + 1) % a.size()
+		add_quad(st, a[k], a[next], b[next], b[k])
+		st.add_vertex(xf * Vector3(0, high.y, 0))
+		st.add_vertex(b[k])
+		st.add_vertex(b[next])
+
+func tesco_body_ring(xf: Transform3D, size: Vector3, d: float) -> PackedVector3Array:
+	var x := size.x
+	var y := size.y
+	var z := size.z
+	return PackedVector3Array([
+		xf * Vector3(-x + d, y, -z), xf * Vector3(x - d, y, -z),
+		xf * Vector3(x, y, -z + d), xf * Vector3(x, y, z - d),
+		xf * Vector3(x - d, y, z), xf * Vector3(-x + d, y, z),
+		xf * Vector3(-x, y, z - d), xf * Vector3(-x, y, -z + d),
+	])
+
+func add_tesco_wheel(st: SurfaceTool, xf: Transform3D, side: float, x: float, z: float, radius: float, width: float) -> void:
+	var inner := xf * Vector3((x - width * 0.5) * side, radius, z)
+	var outer := xf * Vector3((x + width * 0.5) * side, radius, z)
+	var scaled_radius := radius * xf.basis.x.length()
+	add_tube(st, inner, outer, scaled_radius, scaled_radius, 14, TYRE)
+	add_tube(st, outer, outer + xf.basis.x * (side * 0.018), scaled_radius * 0.60, scaled_radius * 0.60, 12, TESCO_FRAME)
 
 func add_floodlight_pole(st: SurfaceTool, at: Vector3) -> void:
-	add_cone(st, at, 0.14, 0.09, 6.8, 6, Color(0.60, 0.63, 0.68))
-	add_box(st, Transform3D(Basis(), at + Vector3(0, 6.8, 0)), Vector3(1.6, 0.24, 0.42), Color(0.30, 0.33, 0.38))
-	add_glow_box(Transform3D(Basis(), at + Vector3(0, 6.62, 0)), Vector3(1.4, 0.16, 0.36), Color(1.0, 0.96, 0.82))
+	add_cone(st, at, 0.31, 0.24, 0.21, 12, TESCO_FRAME)
+	add_cone(st, at, 0.11, 0.06, 6.65, 12, TESCO_FRAME)
+	for side in [-1.0, 1.0]:
+		var lamp := at + Vector3(side * 0.92, 6.78, 0)
+		add_tube(st, at + Vector3(0, 6.32, 0), lamp, 0.052, 0.052, 8, TESCO_FRAME)
+		add_box(st, Transform3D(Basis(), lamp), Vector3(0.63, 0.13, 0.34), INK)
+		add_glow_box(Transform3D(Basis(), lamp - Vector3(0, 0.071, 0)), Vector3(0.52, 0.026, 0.27), Color(1.0, 0.96, 0.82))
 
 func add_trolley_shelter(st: SurfaceTool, at: Vector3) -> void:
-	var b := Basis(Vector3.UP, rng.randf() * TAU)
-	var xf := Transform3D(b, at)
-	# Blue arched Tesco trolley bay frame
-	add_box(st, xf * Transform3D(Basis(), Vector3(0, 2.2, 0)), Vector3(2.4, 0.22, 4.2), Color(0.04, 0.34, 0.78))
-	for sx in [-1.1, 1.1]:
-		for sz in [-1.8, 1.8]:
-			add_box(st, xf * Transform3D(Basis(), Vector3(sx, 1.1, sz)), Vector3(0.12, 2.2, 0.12), Color(0.75, 0.78, 0.82))
-	# Row of little silver shopping trolleys inside!
-	for tz in [-1.2, -0.4, 0.4, 1.2]:
-		add_box(st, xf * Transform3D(Basis(), Vector3(0, 0.65, tz)), Vector3(0.72, 0.55, 0.65), Color(0.82, 0.85, 0.88))
-		add_box(st, xf * Transform3D(Basis(), Vector3(0, 0.96, tz + 0.3)), Vector3(0.74, 0.1, 0.1), Color(0.04, 0.34, 0.78))
+	var roof := PackedVector3Array()
+	for i in 9:
+		var angle := PI * i / 8.0
+		roof.append(Vector3(cos(angle) * 1.2, 1.75 + sin(angle) * 0.74, 0))
+	var end := Vector3(0, 0, 2.15)
+	for i in roof.size() - 1:
+		st.set_color(TESCO_GLASS.lightened(0.21 + 0.025 * (i % 2)))
+		add_quad(st, at + roof[i] + end, at + roof[i + 1] + end, at + roof[i + 1] - end, at + roof[i] - end)
+		for z in [-2.15, 0.0, 2.15]:
+			var rib := at + Vector3(0, 0.028, z)
+			add_tube(st, rib + roof[i], rib + roof[i + 1], 0.045, 0.045, 6, TESCO_BLUE)
+	for x in [-1.2, 1.2]:
+		for z in [-2.15, 0.0, 2.15]:
+			add_cone(st, at + Vector3(x, 0, z), 0.058, 0.058, 1.78, 8, TESCO_BLUE)
+		add_tube(st, at + Vector3(x, 0.9, -2.15), at + Vector3(x, 0.9, 2.15), 0.035, 0.035, 7, TESCO_FRAME)
+	for tz in [-1.0, -0.4, 0.2, 0.8]:
+		var cart := at + Vector3(0, 0, tz)
+		for x in [-0.34, 0.34]:
+			add_tube(st, cart + Vector3(x * 0.72, 0.15, 0.39), cart + Vector3(x, 0.84, -0.42), 0.029, 0.029, 6, TESCO_FRAME)
+			for y in [0.52, 0.67, 0.83]:
+				add_tube(st, cart + Vector3(x, y, -0.41), cart + Vector3(x, y, 0.30), 0.024, 0.024, 6, TESCO_FRAME)
+			for z in [-0.25, 0.24]:
+				add_tube(st, cart + Vector3(x * 0.8, 0.46, z), cart + Vector3(x, 0.83, z), 0.017, 0.017, 6, TESCO_FRAME)
+				add_tesco_wheel(st, Transform3D(Basis(), cart), signf(x), 0.25, z, 0.075, 0.038)
+		for y in [0.48, 0.57, 0.66, 0.75, 0.83]:
+			add_box(st, Transform3D(Basis(), cart + Vector3(0, y, 0.30)), Vector3(0.66, 0.022, 0.028), TESCO_FRAME)
+		add_box(st, Transform3D(Basis(), cart + Vector3(0, 0.84, -0.42)), Vector3(0.72, 0.075, 0.055), TESCO_BLUE)
 
 func add_traffic_cone(st: SurfaceTool, at: Vector3) -> void:
 	add_box(st, Transform3D(Basis(), at + Vector3(0, 0.04, 0)), Vector3(0.5, 0.08, 0.5), Color(0.14, 0.14, 0.16))
-	add_cone(st, at + Vector3(0, 0.08, 0), 0.22, 0.05, 0.72, 7, Color(1.0, 0.36, 0.05))
-	add_cone(st, at + Vector3(0, 0.36, 0), 0.16, 0.11, 0.18, 7, Color.WHITE)
+	var orange := Color(1.0, 0.36, 0.05)
+	add_cone(st, at + Vector3(0, 0.08, 0), 0.22, 0.151, 0.28, 12, orange)
+	add_cone(st, at + Vector3(0, 0.36, 0), 0.151, 0.107, 0.18, 12, Color.WHITE)
+	add_cone(st, at + Vector3(0, 0.54, 0), 0.107, 0.045, 0.26, 12, orange)
 
 func add_hedgerow(st: SurfaceTool, at: Vector3) -> void:
-	var b := Basis(Vector3.UP, rng.randf() * TAU)
-	add_box(st, Transform3D(b, at + Vector3(0, 0.55, 0)), Vector3(1.4, 1.1, rng.randf_range(2.6, 4.4)), Color(0.18, 0.48, 0.24).darkened(rng.randf() * 0.15))
+	if tesco_shrub.is_empty():
+		var shrub := SphereMesh.new()
+		shrub.radial_segments = 10
+		shrub.rings = 5
+		tesco_shrub = shrub.get_mesh_arrays()
+	var vertices: PackedVector3Array = tesco_shrub[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = tesco_shrub[Mesh.ARRAY_INDEX]
+	var xf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), at)
+	var hedge_green := Color(0.26, 0.39, 0.20)
+	add_box(st, xf.translated_local(Vector3(0, 0.07, 0)), Vector3(1.5, 0.19, 3.75), Color(0.45, 0.45, 0.40))
+	add_box(st, xf.translated_local(Vector3(0, 0.17, 0)), Vector3(1.30, 0.028, 3.58), Color(0.22, 0.18, 0.13))
+	for z in [-1.20, -0.58, 0.10, 0.73, 1.25]:
+		var centre := Vector3(rng.randf_range(-0.10, 0.10), rng.randf_range(0.56, 0.71), z)
+		var size := Vector3(1.25, rng.randf_range(0.90, 1.20), 1.02)
+		st.set_color(hedge_green.lightened(rng.randf_range(0.0, 0.075)))
+		for idx in indices:
+			st.add_vertex(xf * (centre + vertices[idx] * size))
 
 func add_obsidian_spire(st: SurfaceTool, at: Vector3, s: float) -> void:
 	add_cone(st, at, 1.2 * s, 0.15 * s, 4.2 * s, 6, Color(0.14, 0.11, 0.14))

@@ -4,7 +4,7 @@
 [ext_resource type="PackedScene" path="res://models/vehicle-rally.glb" id="2_vuxys"]
 [ext_resource type="Texture2D" uid="uid://c026qrhqxgw3n" path="res://sprites/smoke.png" id="3_p2hth"]
 [ext_resource type="AudioStream" uid="uid://2in1jtv5bh0y" path="res://audio/skid.ogg" id="4_mcce1"]
-[ext_resource type="AudioStream" uid="uid://j6x2is8pyt8y" path="res://audio/engine.ogg" id="5_kcati"]
+[ext_resource type="Script" uid="uid://dqh13hnlv6s05" path="res://scripts/car-engine-audio.gd" id="5_engine"]
 [ext_resource type="AudioStream" uid="uid://io4pmr3lo1dy" path="res://audio/impact.ogg" id="6_v3p7b"]
 [ext_resource type="PackedScene" path="res://scenes/rally-kit.tscn" id="7_rally"]
 
@@ -100,8 +100,9 @@ stream = ExtResource("4_mcce1")
 autoplay = true
 
 [node name="EngineSound" type="AudioStreamPlayer3D" parent="Container" unique_id=397905471]
-stream = ExtResource("5_kcati")
-autoplay = true
+unit_size = 14.0
+max_distance = 65.0
+script = ExtResource("5_engine")
 
 [node name="ImpactSound" type="AudioStreamPlayer3D" parent="Container" unique_id=1542612165]
 stream = ExtResource("6_v3p7b")

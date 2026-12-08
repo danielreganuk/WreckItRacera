@@ -4,10 +4,12 @@
 [ext_resource type="Script" uid="uid://b24bstassw26s" path="res://scripts/view.gd" id="2_view"]
 [ext_resource type="PackedScene" uid="uid://badoy1c127yhf" path="res://scenes/vehicle.tscn" id="3_vehicle"]
 [ext_resource type="Script" path="res://scripts/race.gd" id="4_race"]
+[ext_resource type="AudioStream" path="res://audio/music/custom-track.ogg" id="music"]
 [ext_resource type="Script" path="res://scripts/custom-circuit.gd" id="5_circuit"]
 
 [node name="CustomTrack" type="Node3D"]
 script = ExtResource("4_race")
+music_theme = ExtResource("music")
 
 [node name="Environment" type="WorldEnvironment" parent="."]
 environment = ExtResource("1_env")

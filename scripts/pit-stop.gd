@@ -178,8 +178,10 @@ func check_decision(car: Vehicle, state: CarState, index: int) -> void:
 		use_route(car, state, short)
 
 func use_route(car: Vehicle, state: CarState, through_pits: bool) -> void:
+	if through_pits == state.pit_route:
+		return
 	state.pit_route = through_pits
-	car.waypoints = track.pit_waypoints if through_pits else track.waypoints
+	track.assign_ai_line(car, through_pits)
 
 func begin_stop(car: Vehicle, state: CarState) -> void:
 	state.holding = true

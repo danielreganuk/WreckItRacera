@@ -18,6 +18,8 @@ static var _occ_enabled: bool = false
 static var _occ_cam: Vector3 = Vector3.ZERO
 static var _occ_car: Vector3 = Vector3.ZERO
 
+enum Finish { DEFAULT, CLADDING, GLASS, PAVING }
+
 const THEME_MODES := {
 	"": 0,
 	"space": 1,
@@ -213,6 +215,11 @@ void fragment() {
 	float micro = vnoise(wp * 5.2);
 	float grit = vnoise(wp * 13.5);
 	float macro = fbm3(wp * 0.28);
+	if (theme_mode == 2) {
+		float footprint = length(fwidth(wp));
+		micro = mix(micro, 0.5, smoothstep(0.03, 0.16, footprint));
+		grit = mix(grit, 0.5, smoothstep(0.014, 0.065, footprint));
+	}
 
 	vec3 col = v_vcol;
 	float rough = 0.86;
@@ -328,7 +335,8 @@ void fragment() {
 		rough = mix(0.84, 0.18, puddle);
 	}
 
-	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, 0.36);
+	float bump_strength = theme_mode == 2 ? mix(0.17, 0.06, smoothstep(0.96, 1.15, u_lat)) : 0.36;
+	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, bump_strength);
 	NORMAL = normalize((VIEW_MATRIX * vec4(surf_grad, 0.0)).xyz);
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
@@ -350,6 +358,9 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform int theme_mode = 0;
 uniform vec3 accent_color : source_color = vec3(1.0, 0.78, 0.15);
+uniform vec4 tesco_main_lot = vec4(0.0);
+uniform vec4 tesco_overflow_lot = vec4(0.0);
+uniform vec4 tesco_delivery_yard = vec4(0.0);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -360,6 +371,11 @@ void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_vcol = srgb_to_linear(COLOR.rgb);
+}
+
+float lot_mask(vec2 p, vec4 bounds) {
+	vec2 dist = min(p - bounds.xy, bounds.zw - p);
+	return smoothstep(-0.36, 0.08, min(dist.x, dist.y));
 }
 
 void fragment() {
@@ -375,18 +391,15 @@ void fragment() {
 	float bump_h = mid * 0.5 + fine * 0.35 + micro * 0.15;
 
 	if (theme_mode == 2) {
-		// TESCO CAR PARK: British supermarket tarmac, painted parking bays & rainwater dampness
-		col *= (0.90 + macro * 0.14 + (micro - 0.5) * 0.11);
-		// Parking bay grid (2.8m wide x 5.6m long bays with driving aisles)
-		vec2 cell = fract(wp / vec2(2.8, 12.0));
-		float in_bay_band = step(0.14, cell.y) * step(cell.y, 0.86);
-		float bay_line_x = smoothstep(0.045, 0.015, min(cell.x, 1.0 - cell.x)) * in_bay_band;
-		float bay_mid_y = smoothstep(0.022, 0.008, abs(cell.y - 0.5));
-		float bay_mask = clamp(bay_line_x + bay_mid_y, 0.0, 1.0) * (0.45 + 0.35 * fine);
-		col = mix(col, vec3(0.84, 0.86, 0.90), bay_mask * 0.55);
-		float damp = smoothstep(0.58, 0.86, macro);
-		rough = mix(0.90, 0.58, damp);
-		bump_h = micro * 0.5 + fine * 0.3;
+		float grain_visibility = 1.0 - smoothstep(0.018, 0.085, length(fwidth(wp)));
+		float aggregate = (micro - 0.5) * grain_visibility;
+		float damp = smoothstep(0.55, 0.81, mid * 0.7 + macro * 0.3);
+		float paved = max(lot_mask(wp, tesco_main_lot), lot_mask(wp, tesco_overflow_lot));
+		paved = max(paved, lot_mask(wp, tesco_delivery_yard));
+		col = mix(col, srgb_to_linear(vec3(0.31, 0.325, 0.34)), paved);
+		col *= 0.82 + macro * 0.21 + aggregate * 0.24 + (fine - 0.5) * 0.09 - damp * 0.19;
+		rough = mix(0.91, 0.66, damp);
+		bump_h = aggregate * 0.22 + fine * 0.13;
 	} else if (theme_mode == 3) {
 		// VOLCANO: fractured dark basalt crust with glowing molten lava cracks
 		float cracks = abs(fbm3(wp * 0.24) - 0.5);
@@ -453,7 +466,7 @@ void fragment() {
 		rough = 0.90;
 	}
 
-	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, 0.34);
+	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, theme_mode == 2 ? 0.07 : 0.34);
 	NORMAL = normalize((VIEW_MATRIX * vec4(surf_grad, 0.0)).xyz);
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
@@ -473,6 +486,7 @@ static func _get_structure_shader() -> Shader:
 render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform int theme_mode = 0;
+uniform int surface_finish = 0;
 uniform vec3 accent_color : source_color = vec3(1.0, 0.78, 0.15);
 uniform bool occlusion_enabled = false;
 uniform vec3 cam_pos = vec3(0.0);
@@ -521,18 +535,39 @@ void fragment() {
 		rough = 0.38 + fine * 0.14;
 		bump_h = (1.0 - seam) * 0.5 + fine * 0.2;
 	} else if (theme_mode == 2) {
-		// TESCO CAR PARK: brickwork / architectural metal cladding & concrete form lines
-		if (is_wall) {
-			float rib = sin(tuv.x * 8.5) * 0.5 + 0.5;
-			float course = smoothstep(0.46, 0.495, abs(fract(tuv.y * 1.4) - 0.5));
-			col *= (0.90 + rib * 0.08 + (fine - 0.5) * 0.10 - course * 0.16);
-			bump_h = rib * 0.45 + fine * 0.3 - course * 0.4;
-			rough = 0.70;
+		float detail = 1.0 - smoothstep(0.025, 0.15, length(fwidth(tuv)));
+		if (surface_finish == 1) {
+			// Standing seams on the roof and horizontal joints on the facade.
+			vec2 panel = (is_wall ? tuv / vec2(3.2, 0.76) : tuv / vec2(1.1, 5.0));
+			vec2 antialias = max(fwidth(panel), vec2(0.001));
+			vec2 edge = abs(fract(panel + 0.5) - 0.5);
+			vec2 seams = 1.0 - smoothstep(vec2(0.005), vec2(0.017) + antialias, edge);
+			float joint = max(seams.x, seams.y) * detail;
+			col *= 0.94 + macro * 0.13 - joint * 0.23;
+			bump_h = fine * 0.08 - joint * 0.15;
+			rough = 0.60;
+			metal = 0.10;
+		} else if (surface_finish == 2) {
+			vec3 eye = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+			float sky = smoothstep(-0.65, 0.65, reflect(-eye, v_world_norm).y);
+			float reflection = pow(1.0 - max(dot(eye, v_world_norm), 0.0), 3.0);
+			vec3 tint = mix(vec3(0.033, 0.055, 0.078), vec3(0.24, 0.34, 0.44), sky);
+			col = mix(col, tint, 0.38 + reflection * 0.32);
+			emis = tint * (0.15 + sky * 0.14);
+			bump_h = 0.0;
+			rough = 0.21;
+			metal = 0.12;
+		} else if (surface_finish == 3 && !is_wall) {
+			vec2 slab = tuv / vec2(0.62, 0.92);
+			slab.x += mod(floor(slab.y), 2.0) * 0.5;
+			vec2 edge = abs(fract(slab + 0.5) - 0.5);
+			float joint = (1.0 - smoothstep(0.012, 0.042 + length(fwidth(slab)), min(edge.x, edge.y))) * detail;
+			col *= 0.92 + hash21(floor(slab)) * 0.13 - joint * 0.27;
+			bump_h = fine * 0.12 - joint * 0.14;
+			rough = 0.86;
 		} else {
-			float roof_rib = sin(tuv.x * 4.0) * 0.5 + 0.5;
-			col *= (0.92 + roof_rib * 0.08 + (micro - 0.5) * 0.08);
-			bump_h = roof_rib * 0.4 + micro * 0.25;
-			rough = 0.76;
+			col *= 0.94 + macro * 0.11 + (fine - 0.5) * 0.10;
+			bump_h = fine * 0.10;
 		}
 	} else if (theme_mode == 3) {
 		// VOLCANO: craggy striated obsidian rock
@@ -610,7 +645,7 @@ void fragment() {
 	float ao = smoothstep(-0.3, 1.4, v_world_pos.y);
 	col *= mix(0.84, 1.0, ao);
 
-	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, 0.30);
+	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, theme_mode == 2 ? 0.05 : 0.30);
 	NORMAL = normalize((VIEW_MATRIX * vec4(surf_grad, 0.0)).xyz);
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
@@ -679,10 +714,12 @@ static func terrain_material(theme_id: String = "", accent: Color = Color(1.0, 0
 	mat.set_shader_parameter("accent_color", accent)
 	return mat
 
-static func structure_material(theme_id: String = "", accent: Color = Color(1.0, 0.78, 0.15)) -> ShaderMaterial:
+static func structure_material(theme_id: String = "", accent: Color = Color(1.0, 0.78, 0.15),
+		finish: Finish = Finish.DEFAULT) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = _get_structure_shader()
 	mat.set_shader_parameter("theme_mode", theme_mode_for(theme_id))
+	mat.set_shader_parameter("surface_finish", finish)
 	mat.set_shader_parameter("accent_color", accent)
 	return _register(mat)
 

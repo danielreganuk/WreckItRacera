@@ -342,6 +342,7 @@ func build_ui() -> void:
 	root_col.add_child(header)
 
 	var title_col := VBoxContainer.new()
+	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_col.add_theme_constant_override("separation", 2)
 	header.add_child(title_col)
 
@@ -365,6 +366,9 @@ func build_ui() -> void:
 	title_col.add_child(name_row)
 
 	track_title = UIStyle.label("", 44, true, Color.WHITE)
+	track_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	track_title.clip_text = true
+	track_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	track_title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
 	track_title.add_theme_constant_override("shadow_offset_x", 4)
 	track_title.add_theme_constant_override("shadow_offset_y", 4)
@@ -375,6 +379,8 @@ func build_ui() -> void:
 	name_row.add_child(track_counter)
 
 	track_blurb_label = UIStyle.label("", 15, false, UIStyle.MUTED)
+	track_blurb_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	track_blurb_label.max_lines_visible = 2
 	title_col.add_child(track_blurb_label)
 
 	accent_bar = ColorRect.new()
@@ -382,10 +388,6 @@ func build_ui() -> void:
 	accent_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	accent_bar.color = UIStyle.YELLOW
 	title_col.add_child(accent_bar)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(spacer)
 
 	var right_col := VBoxContainer.new()
 	right_col.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -591,6 +593,7 @@ func build_preview_card(index: int) -> Button:
 	var name_label := UIStyle.label(info["name"], 13, true, Color.WHITE)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.clip_text = true
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(name_label)
 	preview_names.append(name_label)

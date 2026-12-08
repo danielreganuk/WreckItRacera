@@ -13,8 +13,11 @@ extends Node3D
 # Press Escape during a race to go back to the menu (or to the track builder, when racing from it).
 
 const LIGHT_INTERVAL: float = 0.9          # a new pair of lights every this many seconds
+const MUSIC_RACE_DB: float = -5.0
+const MUSIC_RESULTS_DB: float = -13.0
 const LIGHTS_OUT_DELAY := Vector2(0.5, 1.6) # random hold with all five lit, like F1
 @export var finish_line := Vector3(3.746, 0, 3.746)   # under the start arch
+@export var music_theme: AudioStream
 
 const VEHICLE_SCENE := preload("res://scenes/vehicle.tscn")
 const AI_GARAGE_ORDER: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7]
@@ -34,6 +37,8 @@ var hud
 var beep_player: AudioStreamPlayer
 var beep_light: AudioStreamWAV
 var beep_go: AudioStreamWAV
+var music_player: AudioStreamPlayer
+var music_fade: Tween
 
 var start_time: float = 0.0
 var lights_lit: int = 0
@@ -68,15 +73,17 @@ func _ready() -> void:
 	var circuit := get_node_or_null("Track") as CircuitBuilder
 	lap_limit = 1 if sprint != null else RaceSettings.laps
 
-	# Capture track waypoints and default scene slots before adjusting the AI grid
+	# Capture track waypoints, driving line, and default scene slots before adjusting the AI grid
 	track = ai_vehicle.waypoints.duplicate()
+	var base_centres: PackedVector3Array = ai_vehicle._ai_centres.duplicate()
+	var base_fast_line: PackedVector3Array = ai_vehicle._ai_fast_line.duplicate()
 	var slot0_pos: Vector3 = ai_vehicle.global_position
 	var slot0_yaw: float = ai_vehicle.get_node("Container").rotation.y
 	var slot1_pos: Vector3 = player.global_position
 	var slot1_yaw: float = player.get_node("Container").rotation.y
 
 	player.use_car(RaceSettings.car, RaceSettings.formula_livery)
-	setup_ai_grid(circuit, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
+	setup_ai_grid(circuit, base_centres, base_fast_line, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
 
 	hud = preload("res://scripts/race-hud.gd").new()
 	add_child(hud)
@@ -87,6 +94,12 @@ func _ready() -> void:
 	add_child(beep_player)
 	beep_light = make_beep(620.0, 0.18)
 	beep_go = make_beep(1240.0, 0.45)
+	if music_theme != null:
+		music_player = AudioStreamPlayer.new()
+		music_player.name = "RaceMusic"
+		music_player.stream = music_theme
+		music_player.volume_db = -52.0
+		add_child(music_player)
 
 	events = RaceEvents.new()
 	add_child(events)
@@ -118,7 +131,8 @@ func _ready() -> void:
 	lights_out_at = LIGHT_INTERVAL * 5 + randf_range(LIGHTS_OUT_DELAY.x, LIGHTS_OUT_DELAY.y)
 	update_hud()
 
-func setup_ai_grid(circuit: CircuitBuilder, slot0_pos: Vector3, slot0_yaw: float, slot1_pos: Vector3, slot1_yaw: float) -> void:
+func setup_ai_grid(circuit: CircuitBuilder, base_centres: PackedVector3Array, base_fast_line: PackedVector3Array,
+		slot0_pos: Vector3, slot0_yaw: float, slot1_pos: Vector3, slot1_yaw: float) -> void:
 	var target_ai: int = clampi(RaceSettings.ai_count, RaceSettings.MIN_AI, RaceSettings.MAX_AI)
 	var settings := RaceSettings.ai_settings()
 	var f1_grid: bool = RaceSettings.is_f1_track() or RaceSettings.car == RaceSettings.FORMULA_CAR_INDEX
@@ -165,11 +179,13 @@ func setup_ai_grid(circuit: CircuitBuilder, slot0_pos: Vector3, slot0_yaw: float
 
 			var spread: float = 0.0
 			if target_ai > 1:
-				spread = remap(float(idx) / float(target_ai - 1), 0.0, 1.0, 0.03, -0.05)
-			car.ai_max_throttle = clampf(float(settings["max_throttle"]) + spread, 0.45, 0.99)
+				spread = remap(float(idx) / float(target_ai - 1), 0.0, 1.0, 0.02, -0.05)
+			car.ai_max_throttle = clampf(float(settings["max_throttle"]) + spread, 0.45, 1.0)
 			car.ai_steer_gain = float(settings["steer_gain"])
 			car.ai_corner_caution = float(settings["corner_caution"])
-			car.ai_aim_error = maxf(0.15, float(settings["aim_error"]) + (0.12 if idx % 2 == 1 else -0.08))
+			var base_aim: float = float(settings["aim_error"])
+			car.ai_aim_error = base_aim if target_ai == 1 else maxf(0.0, base_aim + (0.08 if idx % 2 == 1 else -0.05))
+			car.ai_line_strength = clampf(float(settings["line_strength"]) + spread * 0.8, 0.35, 1.0)
 
 			# Keep audio balanced when racing large multi-car grids
 			if target_ai >= 3:
@@ -184,13 +200,13 @@ func setup_ai_grid(circuit: CircuitBuilder, slot0_pos: Vector3, slot0_yaw: float
 			if sprint != null:
 				var local_pos: Vector3 = sprint.to_local(slot.origin)
 				car.waypoints = sprint.route_from(local_pos.x, -local_pos.z)
-				car.ai_waypoint = 0
+				car.set_ai_line(car.waypoints, PackedVector3Array(), false)
 			else:
 				car.waypoints = track
-				if track.size() >= 2:
-					var start_s: float = path_param(car.sphere.global_position)
-					car.ai_waypoint = (int(floor(start_s)) + 1) % track.size()
-			car.ai_offset_ready = false
+				if circuit != null:
+					circuit.assign_ai_line(car)
+				else:
+					car.set_ai_line(base_centres, base_fast_line, true)
 
 		var player_slot: Transform3D = grid_slot_transform(target_ai, target_ai, circuit, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
 		place_car_at_slot(player, player_slot)
@@ -337,6 +353,9 @@ func run_start_lights(delta: float) -> void:
 		hud.set_lights(0)
 		hud.hide_gantry()
 		play_beep(beep_go)
+		if music_player != null:
+			music_player.play()
+			fade_music(MUSIC_RACE_DB, 1.4)
 		for car in vehicles():
 			car.controls_locked = false
 		if events.interval > 0.0:
@@ -415,6 +434,8 @@ func finish_race() -> void:
 	player_finished = true
 	player.controls_locked = true
 	events.stop()
+	if music_player != null:
+		fade_music(MUSIC_RESULTS_DB, 1.1)
 	var previous: float = RaceSettings.best_lap_for(scene_file_path)
 	var new_record: bool = previous == 0.0 or best_lap < previous
 	if new_record:
@@ -423,6 +444,12 @@ func finish_race() -> void:
 	hud.show_toast("FINISH", "")
 	get_tree().create_timer(1.2).timeout.connect(func():
 		hud.show_results(place, progress.size(), race_time, best_lap, new_record))
+
+func fade_music(target_db: float, duration: float) -> void:
+	if music_fade != null:
+		music_fade.kill()
+	music_fade = create_tween()
+	music_fade.tween_property(music_player, "volume_db", target_db, duration).set_trans(Tween.TRANS_SINE)
 
 func place_of(car: Vehicle) -> int:
 	if finish_order.has(car):
