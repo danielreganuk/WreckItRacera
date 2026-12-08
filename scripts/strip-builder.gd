@@ -18,11 +18,11 @@ const VISUAL_Y: float = CircuitBuilder.VISUAL_Y
 const BEHIND: float = 16.0        # road behind the start line
 const GRID_BACK: float = 4.0      # the grid slots, this far behind the start line
 const GRID_SIDE: float = 2.6      # and this far either side of the centre line
-const CAR_CLEAR: float = 2.2      # the AI keeps its centre this far off the edge of an obstacle
+const CAR_CLEAR: float = 2.0      # tyre and steering clearance outside each obstacle
 const PAD: float = 0.45           # obstacles collide this far out past their model: the car's body is bigger than its physics ball
-const LINE_UP: float = 3.5       # the AI's line is in a row's gap from this far before the row (the car lags behind its line)
-const LINE_LEAVE: float = 0.5    # to this far after (only the car's physics ball collides, and that is past by then)
-const WAYPOINT_GAP: float = 3.0   # between waypoints: closer than the AI's 5 m reach, so it looks a little ahead along the line
+const LINE_UP: float = 4.2       # line up before the front bumper reaches the row
+const LINE_LEAVE: float = 2.0    # stay in the gap until past the back of the row
+const WAYPOINT_GAP: float = 1.5
 const STOP_AFTER: float = 16.0    # in a race, a car this far past the finish line coasts to a stop
 const MENU_RESET: float = 14.0    # in the menu, a car this far short of the tyre wall goes back to the grid
 const OFF_TRACK_TIME: float = 1.2 # a car thrown out of the barriers is put back after this long
@@ -346,8 +346,10 @@ func make_waypoints() -> void:
 	player_waypoints = route_from(-GRID_SIDE)
 	if ai_vehicle != null:
 		ai_vehicle.waypoints = waypoints
+		ai_vehicle.set_ai_line(waypoints, PackedVector3Array(), false)
 	if player_vehicle != null:
 		player_vehicle.waypoints = player_waypoints
+		player_vehicle.set_ai_line(player_waypoints, PackedVector3Array(), false)
 
 func route_from(lane: float) -> PackedVector3Array:
 	var rows: Dictionary = {}   # along -> [Vector2(left edge, right edge)]
@@ -357,13 +359,7 @@ func route_from(lane: float) -> PackedVector3Array:
 		rows[v.y].append(Vector2(v.x - v.z * 0.5, v.x + v.z * 0.5))
 	var alongs: Array = rows.keys()
 	alongs.sort()
-	# Key points (along, across) of the line: from the grid slot, through each row, to the middle
-	var keys: Array[Vector2] = [Vector2(-GRID_BACK, lane)]
-	for along in alongs:
-		lane = best_line(rows[along], lane)
-		keys.append(Vector2(along - LINE_UP, lane))
-		keys.append(Vector2(along + LINE_LEAVE, lane))
-	keys.append(Vector2(maxf(length, keys.back().x + 4.0), 0.0))
+	var keys := plan_obstacle_gaps(rows, alongs, lane)
 	var route := PackedVector3Array()
 	var k: int = 0
 	var s: float = -GRID_BACK + WAYPOINT_GAP
@@ -377,10 +373,49 @@ func route_from(lane: float) -> PackedVector3Array:
 		s += WAYPOINT_GAP
 	return route
 
-# Where to go through a row: the safe point nearest the car's lane, in whichever gap needs the least
-# swerve (a gap too tight to keep CAR_CLEAR from both sides is only used if there is nothing else,
-# through its middle)
-func best_line(spans: Array, lane: float) -> float:
+# Pick gaps as a sequence. Entering the closest gap at each row can leave a large
+# swerve on the way to the next one.
+func plan_obstacle_gaps(rows: Dictionary, alongs: Array, grid_lane: float) -> Array[Vector2]:
+	var row_positions: Array[float] = [-GRID_BACK]
+	var lanes: Array[PackedFloat32Array] = [PackedFloat32Array([grid_lane])]
+	for along in alongs:
+		row_positions.append(along)
+		lanes.append(safe_lanes(rows[along]))
+	row_positions.append(maxf(length, row_positions.back() + LINE_LEAVE + 4.0))
+	lanes.append(PackedFloat32Array([0.0]))
+	var parents: Array[PackedInt32Array] = [PackedInt32Array()]
+	var costs := PackedFloat32Array([0.0])
+	for row in range(1, lanes.size()):
+		var room := maxf(row_positions[row] - row_positions[row - 1] - LINE_UP - LINE_LEAVE, 1.0)
+		var costs_here := PackedFloat32Array()
+		var previous_choices := PackedInt32Array()
+		for across in lanes[row]:
+			var best := INF
+			var best_index := 0
+			for i in lanes[row - 1].size():
+				var move := across - lanes[row - 1][i]
+				var cost := costs[i] + move * move / room
+				if cost < best:
+					best = cost
+					best_index = i
+			costs_here.append(best + across * across * 0.002)
+			previous_choices.append(best_index)
+		costs = costs_here
+		parents.append(previous_choices)
+	var chosen := PackedFloat32Array()
+	chosen.resize(lanes.size())
+	var choice := 0
+	for row in range(lanes.size() - 1, 0, -1):
+		chosen[row] = lanes[row][choice]
+		choice = parents[row][choice]
+	var keys: Array[Vector2] = [Vector2(-GRID_BACK, grid_lane)]
+	for row in range(1, lanes.size() - 1):
+		keys.append(Vector2(row_positions[row] - LINE_UP, chosen[row]))
+		keys.append(Vector2(row_positions[row] + LINE_LEAVE, chosen[row]))
+	keys.append(Vector2(row_positions.back(), 0.0))
+	return keys
+
+func safe_lanes(spans: Array) -> PackedFloat32Array:
 	spans.sort_custom(func(a: Vector2, b: Vector2): return a.x < b.x)
 	var gaps: Array[Vector2] = []
 	var left: float = -half_width
@@ -390,18 +425,21 @@ func best_line(spans: Array, lane: float) -> float:
 		left = maxf(left, span.y)
 	if left < half_width:
 		gaps.append(Vector2(left, half_width))
-	var best: float = lane
-	var best_cost: float = INF
+	var candidates := PackedFloat32Array()
+	var widest := Vector2.ZERO
 	for gap in gaps:
 		# The road edge has a barrier too, but the car can run closer to that
 		var lo: float = gap.x + (CAR_CLEAR if gap.x > -half_width else CAR_CLEAR * 0.7)
 		var hi: float = gap.y - (CAR_CLEAR if gap.y < half_width else CAR_CLEAR * 0.7)
-		var point: float = clampf(lane, lo, hi) if lo <= hi else (gap.x + gap.y) * 0.5
-		var cost: float = absf(point - lane) + (100.0 if lo > hi else 0.0)
-		if cost < best_cost:
-			best_cost = cost
-			best = point
-	return best
+		if gap.y - gap.x > widest.y - widest.x:
+			widest = gap
+		if lo <= hi:
+			var steps := maxi(ceili((hi - lo) / 0.75), 1)
+			for step in steps + 1:
+				candidates.append(lerpf(lo, hi, float(step) / steps))
+	if candidates.is_empty():
+		candidates.append((widest.x + widest.y) * 0.5)
+	return candidates
 
 # Grid slot k (0 for the AI, on the right; 1 for the player), side by side behind the start line.
 # Facing +z in the transform's own axes means facing down the strip.
@@ -465,15 +503,11 @@ func put_back(car: Vehicle) -> void:
 			break
 	var spot: Vector3 = to_global(at(to_local(route[next]).x, along, 0.5))
 	place(car, spot)
-	car.ai_waypoint = next
-	car.ai_offset_ready = false
 
 # Menu only: start the run again from the grid
 func send_to_grid(car: Vehicle) -> void:
 	var slot: Transform3D = grid_transform(0 if car == ai_vehicle else 1)
 	place(car, slot.origin + Vector3(0, 0.5, 0))
-	car.ai_waypoint = 0
-	car.ai_offset_ready = false
 	if view != null and view.get("target") == car:
 		view.global_position = car.get_vehicle_position()
 

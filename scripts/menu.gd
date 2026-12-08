@@ -439,10 +439,14 @@ func build_track_button() -> Button:
 	row.add_child(info_col)
 
 	track_name_label = UIStyle.label("", 19, true, Color.WHITE)
+	track_name_label.clip_text = true
+	track_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	track_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_col.add_child(track_name_label)
 
 	track_theme_label = UIStyle.label("", 12, false, UIStyle.MUTED)
+	track_theme_label.clip_text = true
+	track_theme_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	track_theme_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_col.add_child(track_theme_label)
 
@@ -466,6 +470,7 @@ func update_track_button() -> void:
 	track_name_label.text = info["name"]
 	var suffix := " · BRIDGE" if prev.get("has_bridges", false) else ""
 	track_theme_label.text = "%s · %d M%s" % [str(prev.get("theme", "CIRCUIT")), int(prev.get("length_m", 0)), suffix]
+	select_track_button.tooltip_text = "%s\n%s" % [track_name_label.text, track_theme_label.text]
 	var accent: Color = prev.get("accent", UIStyle.YELLOW)
 	track_swatch.add_theme_stylebox_override("panel", UIStyle.box(accent, 3, 0, Color(1, 1, 1, 0.35), 1))
 	track_mini_map.set_preview(prev, false, true)

@@ -170,7 +170,9 @@ var box_indices: Array[int] = []
 var decision_index: int = 0           # where a car decides whether to pit this lap
 
 var waypoints := PackedVector3Array()
-var pit_waypoints := PackedVector3Array()   # the same, but through the pit lane
+var ai_centerline := PackedVector3Array()
+var ai_racing_line := PackedVector3Array()
+var ai_pit_line := PackedVector3Array()
 
 var crews: Array = []                 # per box, the crew members (Node3D)
 var pad_material: ShaderMaterial
@@ -703,7 +705,6 @@ func build_bridges() -> void:
 	glow_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var has_glow: bool = false
 
-	var step: int = 2
 	for br in bridge_spans:
 		var a: int = index_at_t(float(br["start_t"]))
 		var b: int = index_at_t(float(br["end_t"]))
@@ -711,37 +712,29 @@ func build_bridges() -> void:
 		var ramp: float = float(br.get("ramp", 34.0))
 		var label_text: String = str(br.get("label", ""))
 
-		var d: int = 0
-		while d < span:
-			var d_next: int = mini(d + step, span)
+		for d in span:
 			var i0: int = loop_index(a + d)
-			var i1: int = loop_index(a + d_next)
-			var p0 := Vector3(path[i0].x, bridge_h[i0] + VISUAL_Y, path[i0].z)
-			var p1 := Vector3(path[i1].x, bridge_h[i1] + VISUAL_Y, path[i1].z)
-			var seg: Vector3 = p1 - p0
-			var seg_len: float = seg.length()
-			if seg_len > 0.05 and (bridge_h[i0] > 0.08 or bridge_h[i1] > 0.08):
-				var mid: Vector3 = (p0 + p1) * 0.5
-				var tilted := Basis.looking_at(seg.normalized(), Vector3.UP)
-				var w_total: float = (left_w[i0] + right_w[i0] + left_w[i1] + right_w[i1]) * 0.5 + 1.3
-				var lat_mid: float = ((right_w[i0] - left_w[i0]) + (right_w[i1] - left_w[i1])) * 0.25
-				var deck_center: Vector3 = mid + tilted.x * lat_mid - Vector3(0, 0.42, 0)
-				# Solid bridge girder slab under the driving surface
-				add_box(st, Transform3D(tilted, deck_center), Vector3(w_total, 0.78, seg_len + 0.12), deck_col)
-				# Side parapet guardrails along both edges
-				for side in [-1.0, 1.0]:
-					var edge_off: float = (right_w[i0] if side > 0.0 else left_w[i0]) + 0.48
-					var rail_p: Vector3 = mid + rights[i0] * side * edge_off
-					add_box(st, Transform3D(tilted, rail_p + Vector3(0, 0.48, 0)), Vector3(0.42, 1.05, seg_len + 0.12), rail_col)
-					var strip_xform := Transform3D(tilted, rail_p + Vector3(0, 1.04, 0))
-					var strip_size := Vector3(0.48, 0.16, seg_len + 0.14)
-					if glow_accent:
-						add_box(glow_st, strip_xform, strip_size, accent_col)
-						has_glow = true
-					else:
-						var stripe_col: Color = accent_col if (d / 4) % 2 == 0 else rail_col.lightened(0.15)
-						add_box(st, strip_xform, strip_size, stripe_col)
-			d = d_next
+			var i1: int = loop_index(i0 + 1)
+			if maxf(bridge_h[i0], bridge_h[i1]) <= 0.08:
+				continue
+			# Match the next segment's cross-section exactly so crowns and colour strips never overlap.
+			var cap_start := d == 0 or maxf(bridge_h[loop_index(i0 - 1)], bridge_h[i0]) <= 0.08
+			var cap_end := d == span - 1 or maxf(bridge_h[i1], bridge_h[loop_index(i1 + 1)]) <= 0.08
+			var caps := Vector2i(int(cap_start), int(cap_end))
+			var deck_start := Vector2(-left_w[i0] - 0.65, right_w[i0] + 0.65)
+			var deck_end := Vector2(-left_w[i1] - 0.65, right_w[i1] + 0.65)
+			add_bridge_strip(st, i0, i1, deck_start, deck_end, -0.81, -0.03, deck_col, caps)
+			for side in [-1.0, 1.0]:
+				var left: bool = side < 0.0
+				var offset0: float = deck_start.x + 0.17 if left else deck_start.y - 0.17
+				var offset1: float = deck_end.x + 0.17 if left else deck_end.y - 0.17
+				var half_rail := Vector2(-0.21, 0.21)
+				var half_trim := Vector2(-0.24, 0.24)
+				add_bridge_strip(st, i0, i1, Vector2.ONE * offset0 + half_rail, Vector2.ONE * offset1 + half_rail, -0.055, 1.005, rail_col, caps)
+				var trim_surface := glow_st if glow_accent else st
+				var stripe_col := accent_col if glow_accent or (d / 4) % 2 == 0 else rail_col.lightened(0.15)
+				add_bridge_strip(trim_surface, i0, i1, Vector2.ONE * offset0 + half_trim, Vector2.ONE * offset1 + half_trim, 0.985, 1.12, stripe_col, caps)
+				has_glow = has_glow or glow_accent
 
 		# Support piers every ~14m where deck is elevated enough, skipping any pier near the lower road
 		var pd: int = 12
@@ -795,6 +788,25 @@ func build_bridges() -> void:
 	if has_glow:
 		glow_st.generate_normals()
 		add_mesh("BridgeGlow", glow_st, TrackMaterials.glow_material())
+
+func add_bridge_strip(st: SurfaceTool, i0: int, i1: int, edges0: Vector2, edges1: Vector2,
+		bottom: float, top: float, colour: Color, caps: Vector2i) -> void:
+	var start := path[i0] + Vector3.UP * (bridge_h[i0] + VISUAL_Y + bottom)
+	var end := path[i1] + Vector3.UP * (bridge_h[i1] + VISUAL_Y + bottom)
+	var a := start + rights[i0] * edges0.x
+	var b := start + rights[i0] * edges0.y
+	var c := end + rights[i1] * edges1.x
+	var d := end + rights[i1] * edges1.y
+	var h := Vector3.UP * (top - bottom)
+	st.set_color(colour)
+	add_quad(st, a + h, c + h, d + h, b + h)
+	add_quad(st, a, b, d, c)
+	add_quad(st, a, c, c + h, a + h)
+	add_quad(st, b, b + h, d + h, d)
+	if caps.x:
+		add_quad(st, a, a + h, b + h, b)
+	if caps.y:
+		add_quad(st, c, d, d + h, c + h)
 
 # True when a ground-level bridge pillar at `p` keeps well clear of any lower-level road segment
 func pillar_clear_of_underpass(p: Vector3) -> bool:
@@ -877,6 +889,7 @@ func build_ramp_collision() -> void:
 		return
 	var body := StaticBody3D.new()
 	body.name = "RampCollision"
+	body.add_to_group("ramp_surface")
 	add_child(body)
 	var done := {}
 	for i in raised:
@@ -1272,6 +1285,8 @@ func build_pit() -> void:
 		add_box(st, Transform3D(basis, mid - out * 3.0 + Vector3(0, VISUAL_Y + 1.1, 0)), Vector3(0.1, 2.0, along.length() - 1.2),
 			[Color(0.2, 0.3, 0.6), Color(0.75, 0.15, 0.12), Color(0.25, 0.27, 0.3)][doors % 3])
 		add_box(st, Transform3D(basis, mid + Vector3(0, VISUAL_Y + 3.1, 0)), Vector3(6.4, 0.25, along.length() + 0.1), UIStyle.NAVY)
+		var rear := Transform3D(Basis.looking_at(-out, Vector3.UP), mid + out * 3.0 + Vector3.UP * VISUAL_Y)
+		add_pit_garage_details(st, rear, along.length())
 		roof_points.append(mid)
 		doors += 1
 		g += 6
@@ -1293,6 +1308,9 @@ func build_pit() -> void:
 		add_child(label)
 
 # Four crew in team colours round the box: they jump into action during a stop (pit-stop.gd)
+func add_pit_garage_details(_st: SurfaceTool, _rear: Transform3D, _length: float) -> void:
+	pass
+
 func make_crew(box: Transform3D, colour: Color, k: int) -> Array:
 	var suit := StandardMaterial3D.new()
 	suit.albedo_color = colour
@@ -1589,8 +1607,7 @@ func update_tumbleweeds(delta: float) -> void:
 		node.position = data["centre"] + data["dir"] * data["t"] + Vector3(0, VISUAL_Y + 0.55 + bounce, 0)
 		node.rotate(data["dir"].cross(Vector3.UP).normalized(), -data["speed"] * delta / 0.55)
 
-# AI waypoints, one about every 7 m from just ahead of the grid, plus the same route through the pit
-# lane (the same number of points, so a car can switch between them at any time)
+# Coarse waypoints for timing. Steering uses a separate lane-aware line.
 
 func make_waypoints() -> void:
 	var total: int = maxi(int(round(length / 7.0)), 8)
@@ -1599,10 +1616,56 @@ func make_waypoints() -> void:
 		var i: int = loop_index(start + int(round(k * float(count) / total)))
 		var wp: Vector3 = path[i] + Vector3(0, heights[i], 0)
 		waypoints.append(wp)
-		var through: float = base_w[i] + pit_extra(i) - PIT_LANE_WIDTH + FAST_LANE
-		pit_waypoints.append(wp + rights[i] * pit_side * maxf(through, 0.0) if pit_extra(i) > 0.0 else wp)
+	build_ai_lines()
 	if ai_vehicle != null:
 		ai_vehicle.waypoints = waypoints
+		assign_ai_line(ai_vehicle)
+	if player_vehicle != null:
+		assign_ai_line(player_vehicle)
+
+func build_ai_lines() -> void:
+	var samples := maxi(roundi(length / 2.4), 8)
+	var directions := PackedVector3Array()
+	var limits := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for sample in samples:
+		var i := roundi(sample * float(count) / samples)
+		indices.append(i)
+		ai_centerline.append(path[i] + Vector3.UP * heights[i])
+		directions.append(rights[i])
+		var pad_distance := 8.0
+		for offset in range(-7, 8):
+			if pads[loop_index(i + offset)] == 1:
+				pad_distance = minf(pad_distance, absf(offset))
+		# Leave room for tyres and steering error, and line up the boost pads ahead of time.
+		var limit := maxf(base_w[i] - 1.25, 0.0)
+		limit = lerpf(minf(limit, 0.85), limit, smoothstep(0.0, 8.0, pad_distance))
+		limits.append(Vector2(-limit, limit))
+	ai_racing_line = DrivingLine.smooth_loop(ai_centerline, directions, limits)
+	if has_pit_lane():
+		for k in indices.size():
+			var i := indices[k]
+			var along := pit_along(i)
+			var span := pit_span()
+			var side := rights[i] * pit_side
+			var edge := ai_centerline[k] + side * (base_w[i] - 1.0)
+			var point := ai_racing_line[k]
+			if along <= span:
+				# Cross the racing lane before the wall starts, and hold the pit side until it ends.
+				var taper := smoothstep(0.0, PIT_TAPER - 3.0, minf(along, span - along))
+				var through := ai_centerline[k] + side * (base_w[i] + PIT_WALL_GAP + FAST_LANE)
+				point = edge.lerp(through, taper)
+			elif count - along < 14:
+				point = point.lerp(edge, 1.0 - smoothstep(0.0, 14.0, count - along))
+			elif along - span < 14:
+				point = edge.lerp(point, smoothstep(0.0, 14.0, along - span))
+			ai_pit_line.append(point)
+
+func assign_ai_line(car: Vehicle, through_pits: bool = false) -> void:
+	if through_pits and not ai_pit_line.is_empty():
+		car.set_ai_line(ai_pit_line)
+	else:
+		car.set_ai_line(ai_centerline, ai_racing_line)
 
 # The cars on the grid (the AI on pole), the camera on the player, and the race's finish line
 
@@ -1621,6 +1684,10 @@ func place_cars() -> void:
 	get_parent().set("finish_line", path[finish_index])
 
 # Geometry. The helpers wind every triangle clockwise seen from outside, which is Godot's front face.
+
+func add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for vertex in [a, b, c, a, c, d]:
+		st.add_vertex(vertex)
 
 func add_box(st: SurfaceTool, xform: Transform3D, size: Vector3, colour: Color) -> void:
 	var h: Vector3 = size * 0.5

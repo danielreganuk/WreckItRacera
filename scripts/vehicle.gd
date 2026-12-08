@@ -41,19 +41,27 @@ var linear_velocity: Vector3
 var prev_position: Vector3
 
 var calculated_lean: float
+var body_travel: float = 1.0
+var wheel_steer_angle: float = 1.0 / 1.5
+var ramp_lift: float = 0.0
+var ramp_probe := PhysicsRayQueryParameters3D.new()
 
 # AI
 
 @export_group("AI")
 @export var ai_controlled: bool = false
 @export_range(0.1, 1.0) var ai_max_throttle: float = 0.9
-@export var ai_steer_gain: float = 2.0
-@export_range(0.0, 1.0) var ai_corner_caution: float = 0.45
-@export var ai_aim_error: float = 1.0
+@export var ai_steer_gain: float = 1.28
+@export_range(0.0, 1.0) var ai_corner_caution: float = 0.35
+@export var ai_aim_error: float = 0.65
 @export var waypoints: PackedVector3Array = PackedVector3Array()
-var ai_waypoint: int = 0
-var ai_lateral_offset: Vector3 = Vector3.ZERO
-var ai_offset_ready: bool = false
+var ai_line_strength: float = 0.78
+var _ai_centres: PackedVector3Array
+var _ai_fast_line: PackedVector3Array
+var _ai_looped: bool = true
+var _ai_line: DrivingLine
+var _ai_segment: int = -1
+var _ai_wander: float
 
 # Livery
 
@@ -300,7 +308,9 @@ static func create_car_spec(index: int, rally_paint: Color = RALLY_PAINT) -> Dic
 		3:
 			return {"model": preload("res://models/vehicle-911-gt3.glb").instantiate(), "paint": GT3_PAINT, "number_position": GT3_NUMBER_POSITION}
 		4:
-			return {"model": preload("res://models/vehicle-huracan.glb").instantiate(), "paint": HURACAN_PAINT, "number_position": HURACAN_NUMBER_POSITION}
+			# The low bonnet and close-fitting front arches leave little suspension travel.
+			return {"model": preload("res://models/vehicle-huracan.glb").instantiate(), "paint": HURACAN_PAINT,
+				"number_position": HURACAN_NUMBER_POSITION, "body_travel": 0.10, "wheel_steer_angle": 0.34}
 		5:
 			return {"model": preload("res://models/vehicle-gtr-r34.glb").instantiate(), "paint": GTR_PAINT, "number_position": GTR_NUMBER_POSITION}
 		6:
@@ -339,12 +349,18 @@ func use_car(index: int) -> void:
 	if car_index == 0:
 		scene_paint_color = paint_color
 	car_index = index
+	ramp_lift = 0.0
+	var car_audio := engine_sound as CarEngineAudio
+	if car_audio != null:
+		car_audio.use_profile(index)
 	var old_model := vehicle_model.get_node("Model")
 	vehicle_model.remove_child(old_model)
 	old_model.queue_free()
 	var spec: Dictionary = create_car_spec(index, scene_paint_color)
 	var model: Node3D = spec["model"]
 	paint_color = spec["paint"]
+	body_travel = spec.get("body_travel", 1.0)
+	wheel_steer_angle = spec.get("wheel_steer_angle", 1.0 / 1.5)
 	var number_position: Vector3 = spec["number_position"]
 	model.name = "Model"
 	model.scale = Vector3.ONE * 0.72
@@ -367,6 +383,8 @@ func use_car(index: int) -> void:
 func _physics_process(delta):
 
 	check_car_contacts()
+	raycast.position = sphere.position
+	raycast.force_raycast_update()
 
 	update_surface()
 
@@ -405,7 +423,7 @@ func _physics_process(delta):
 
 	if raycast.is_colliding():
 		if !colliding:
-			if vehicle_body != null: vehicle_body.position = Vector3(0, 0.1, 0) # Bounce
+			if vehicle_body != null: vehicle_body.position = Vector3(0, 0.2 - 0.1 * body_travel, 0) # Bounce
 			input.z = 0
 
 		normal = raycast.get_collision_normal()
@@ -433,12 +451,12 @@ func _physics_process(delta):
 	# Match vehicle model to physics sphere
 
 	vehicle_model.position = sphere.position - Vector3(0, 0.65, 0)
-	raycast.position = sphere.position
 
 	# Calculate vehicle model linear velocity
 
 	linear_velocity = (vehicle_model.position - prev_position) / delta
 	prev_position = vehicle_model.position
+	fit_model_over_ramp(delta)
 
 	# Visual and audio effects
 
@@ -448,6 +466,35 @@ func _physics_process(delta):
 	effect_trails()
 	effect_gravel(delta)
 
+func fit_model_over_ramp(delta: float) -> void:
+	# The tyres and bumpers reach a ramp before the central rolling sphere does.
+	# Lift the model for clearance while the sphere still controls driving and jumps.
+	var state := get_world_3d().direct_space_state
+	ramp_probe.collision_mask = raycast.collision_mask
+	var lift := 0.0
+	for wheel in [wheel_fl, wheel_fr, wheel_bl, wheel_br]:
+		var tyre := wheel as MeshInstance3D
+		if tyre != null:
+			var radius := tyre.get_aabb().size.y * tyre.global_basis.y.length() * 0.5
+			var bottom := tyre.global_position - Vector3.UP * radius
+			lift = maxf(lift, ramp_clearance_at(state, bottom))
+	var half_length := footprint_half_sizes().y
+	for z in [-half_length, half_length]:
+		var bumper: Vector3 = vehicle_model.to_global(Vector3(0, 0.10, z))
+		lift = maxf(lift, ramp_clearance_at(state, bumper))
+	ramp_lift = maxf(lift, move_toward(ramp_lift, 0.0, delta * 4.0))
+	vehicle_model.global_position += Vector3.UP * ramp_lift
+
+func ramp_clearance_at(state: PhysicsDirectSpaceState3D, point: Vector3) -> float:
+	# Cast only near the model, so a bridge above an underpass can't lift the car below it.
+	ramp_probe.from = point + Vector3.UP * 0.78
+	ramp_probe.to = point + Vector3.UP * 0.135
+	var hit := state.intersect_ray(ramp_probe)
+	if hit.is_empty() or hit.normal.y < 0.4 or not hit.collider.is_in_group("ramp_surface"):
+		return 0.0
+	# The collision mesh sits 0.115 m above the visible ramp, with a little tyre inset.
+	return hit.position.y - ramp_probe.to.y
+
 # Handle input when vehicle is colliding with ground
 
 func handle_input(delta):
@@ -456,7 +503,7 @@ func handle_input(delta):
 		input = Vector3.ZERO
 	elif raycast.is_colliding():
 		if ai_controlled:
-			ai_steer()
+			ai_steer(delta)
 		else:
 			input.x = Input.get_axis("left", "right")
 			input.z = Input.get_axis("back", "forward")
@@ -486,46 +533,80 @@ func handle_input(delta):
 	sphere.angular_damp = damp
 	sphere.angular_velocity += vehicle_model.get_global_transform().basis.x * (linear_speed * 100 * damp / DRIVE_DAMP) * delta
 
-# Steer towards the next waypoint (world positions, looped in order)
+func set_ai_line(centres: PackedVector3Array, fast_line: PackedVector3Array = PackedVector3Array(), looped: bool = true) -> void:
+	_ai_centres = centres
+	_ai_fast_line = fast_line
+	_ai_looped = looped
+	_ai_line = null
+	_ai_segment = -1
 
-func ai_steer():
-	if waypoints.is_empty():
-		input.x = 0.0
-		input.z = 0.0
+func ai_steer(delta: float) -> void:
+	if _ai_line == null:
+		var route := _ai_centres.duplicate()
+		if route.is_empty():
+			route = DrivingLine.round_tile_corners(waypoints)
+		elif _ai_fast_line.size() == route.size():
+			for i in route.size():
+				route[i] = route[i].lerp(_ai_fast_line[i], ai_line_strength)
+		_ai_line = DrivingLine.new(route, _ai_looped)
+	if _ai_line.points.size() < 2:
+		input = Vector3.ZERO
 		return
 
-	if not ai_offset_ready:
-		ai_pick_offset()
-
-	var to_target: Vector3 = ai_target_point() - vehicle_model.global_position
+	var heading: Vector3 = car_axes()[0]
+	var pos := sphere.global_position - Vector3.UP * 0.5
+	var speed := Vector2(sphere.linear_velocity.x, sphere.linear_velocity.z).length()
+	var location := _ai_line.project(pos, heading, _ai_segment)
+	_ai_segment = int(location.x)
+	var distance := location.y
+	var look_ahead := 2.6 + minf(speed, 18.0) * 0.34
+	var target := _ai_line.point_at(distance + look_ahead)
+	var tangent := _ai_line.point_at(distance + look_ahead + 1.0) - _ai_line.point_at(distance + look_ahead - 1.0)
+	_ai_wander = fposmod(_ai_wander + delta * 1.65, TAU)
+	var wander := (ai_aim_error if _ai_looped else minf(ai_aim_error, 0.18)) * sin(_ai_wander)
+	target += tangent.cross(Vector3.UP).normalized() * wander
+	var to_target := target - pos
 	to_target.y = 0.0
-	if to_target.length() < 5.0:
-		ai_waypoint = (ai_waypoint + 1) % waypoints.size()
-		ai_pick_offset()
-		to_target = ai_target_point() - vehicle_model.global_position
-		to_target.y = 0.0
+	var error := atan2(to_target.dot(heading.cross(Vector3.UP)), to_target.dot(heading))
+	var grip := clampf(absf(linear_speed), 0.2, 1.0)
+	var curvature := 2.0 * sin(clampf(error, -PI * 0.5, PI * 0.5)) / maxf(to_target.length(), 2.0)
+	var steer_rate := curvature * maxf(speed, 3.2) * ai_steer_gain
+	if absf(error) < 1.15:
+		var line_rate := ai_line_steering(distance, pos, heading, speed, wander)
+		var precision := ai_line_strength if _ai_looped else 1.0
+		steer_rate = lerpf(steer_rate, line_rate, precision)
+	input.x = clampf(steer_rate / (4.0 * grip), -1.0, 1.0)
+	input.z = ai_target_throttle(distance, speed, error)
 
-	# Heading is basis.x crossed with up (the sphere rolls along it), right is forward crossed with up.
-	# Positive input.x steers right, so a target on the right gives a positive error.
-	var forward: Vector3 = vehicle_model.global_basis.x.cross(Vector3.UP).normalized()
-	var right: Vector3 = forward.cross(Vector3.UP)
-	var error := atan2(to_target.dot(right), to_target.dot(forward))
+# Look along the upcoming tangent and correct sideways drift on the current section.
+func ai_line_steering(distance: float, pos: Vector3, heading: Vector3, speed: float, wander: float) -> float:
+	var local_tangent := _ai_line.point_at(distance + 1.0) - _ai_line.point_at(distance - 1.0)
+	var side := local_tangent.cross(Vector3.UP).normalized()
+	var error := (_ai_line.point_at(distance) - pos).dot(side) + wander
+	var drift := sphere.linear_velocity.dot(side)
+	var preview := distance + speed * (0.42 if _ai_looped else 0.49)
+	var ahead := _ai_line.point_at(preview + 1.5) - _ai_line.point_at(preview - 1.5)
+	var heading_error := atan2(ahead.dot(heading.cross(Vector3.UP)), ahead.dot(heading))
+	var correction := atan2(error - drift * 0.23, 2.1 + speed * 0.12)
+	var desired_rate := (heading_error + correction) * ai_steer_gain * 2.8
+	return desired_rate + (desired_rate + angular_speed) * 0.24
 
-	input.x = clampf(error * ai_steer_gain, -1.0, 1.0)
-	# Ease off the throttle when the turn is sharp
-	input.z = ai_max_throttle * clampf(1.0 - absf(error) * ai_corner_caution, 0.35, 1.0)
-
-# The AI aims a little to the side of the waypoint, chosen at random each time it reaches one
-
-func ai_target_point() -> Vector3:
-	return waypoints[ai_waypoint] + ai_lateral_offset
-
-func ai_pick_offset() -> void:
-	ai_offset_ready = true
-	var next_waypoint := waypoints[(ai_waypoint + 1) % waypoints.size()]
-	var segment := (next_waypoint - waypoints[ai_waypoint]).normalized()
-	var lateral := segment.cross(Vector3.UP)
-	ai_lateral_offset = lateral * randf_range(-ai_aim_error, ai_aim_error)
+# Look far enough ahead to lift before a bend. Allow more speed on broader curves
+# and during the exit once the tightest part is behind the car.
+func ai_target_throttle(distance: float, speed: float, heading_error: float) -> float:
+	const TARMAC_SPEED := 10.4
+	var traction: float = minf(1.0, SURFACES[surface]["steer"]) if off_road else 1.0
+	var cornering_limit := 25.0 if _ai_looped else 17.0
+	var lateral_acceleration := lerpf(cornering_limit, 11.0, ai_corner_caution) * traction
+	var limit_squared := pow(TARMAC_SPEED * ai_max_throttle, 2.0)
+	for step in 7:
+		var ahead := float(step) * 2.5
+		var curvature := maxf(_ai_line.curvature_at(distance + ahead), 0.015)
+		var braking_room := maxf(ahead - speed * 0.28, 0.0)
+		limit_squared = minf(limit_squared, lateral_acceleration / curvature + braking_room * 10.0)
+	var pace := maxf(0.28, sqrt(limit_squared) / TARMAC_SPEED)
+	var recovery := smoothstep(0.35, 1.4, absf(heading_error))
+	return lerpf(pace, 0.32, recovery)
 
 func effect_body(delta):
 
@@ -535,15 +616,15 @@ func effect_body(delta):
 
 	if vehicle_body != null:
 
-		vehicle_body.rotation.x = lerp_angle(vehicle_body.rotation.x, -(linear_speed - acceleration) / 6, delta * 10)
-		vehicle_body.rotation.z = calculated_lean
+		vehicle_body.rotation.x = lerp_angle(vehicle_body.rotation.x, (acceleration - linear_speed) * body_travel / 6, delta * 10)
+		vehicle_body.rotation.z = calculated_lean * body_travel
 
 		vehicle_body.position = vehicle_body.position.lerp(Vector3(0, 0.2, 0), delta * 5)
 
 		# Loose ground rattles the body, more the faster the car goes
 		if off_road and raycast.is_colliding():
 			var t: float = Time.get_ticks_msec() * 0.001 + shake_phase
-			var k: float = clampf(absf(linear_speed), 0.0, 1.0)
+			var k: float = clampf(absf(linear_speed), 0.0, 1.0) * body_travel
 			vehicle_body.rotation.x += (sin(t * 31.0) * 0.6 + sin(t * 53.0) * 0.4) * 0.012 * k
 			vehicle_body.rotation.z += (sin(t * 27.0) * 0.6 + sin(t * 47.0) * 0.4) * 0.016 * k
 			vehicle_body.position.y += absf(sin(t * 39.0)) * 0.025 * k
@@ -558,8 +639,8 @@ func effect_wheels(delta):
 
 	# Rotate front wheels based on steering direction
 
-	if wheel_fl != null: wheel_fl.rotation.y = lerp_angle(wheel_fl.rotation.y, -input.x / 1.5, delta * 10)
-	if wheel_fr != null: wheel_fr.rotation.y = lerp_angle(wheel_fr.rotation.y, -input.x / 1.5, delta * 10)
+	if wheel_fl != null: wheel_fl.rotation.y = lerp_angle(wheel_fl.rotation.y, -input.x * wheel_steer_angle, delta * 10)
+	if wheel_fr != null: wheel_fr.rotation.y = lerp_angle(wheel_fr.rotation.y, -input.x * wheel_steer_angle, delta * 10)
 
 # Car-to-car contact
 #
@@ -925,7 +1006,14 @@ func draw_rope(start_point: Vector3, end_point: Vector3) -> void:
 
 # Engine sounds
 
-func effect_engine(delta):
+func effect_engine(delta: float) -> void:
+	var car_audio := engine_sound as CarEngineAudio
+	if car_audio != null:
+		var forward_speed := sphere.linear_velocity.dot(vehicle_model.global_basis.z)
+		var throttle := -input.z if forward_speed < -0.5 else input.z
+		var shifting := colliding and not controls_locked and spin_time <= 0.0
+		car_audio.update_engine(delta, forward_speed, throttle, ai_controlled, shifting, out_of_fuel())
+		return
 
 	var speed_factor = clamp(abs(linear_speed), 0.0, 1.0)
 	var throttle_factor = clamp(abs(input.z), 0.0, 1.0)
@@ -1543,6 +1631,8 @@ func respawn() -> void:
 	vehicle_model.global_basis = spot["basis"]
 	vehicle_model.position = sphere.position - Vector3(0, 0.65, 0)
 	prev_position = vehicle_model.position
+	ramp_lift = 0.0
+	_ai_segment = -1
 	linear_speed = 0.0
 	acceleration = 0.0
 	angular_speed = 0.0

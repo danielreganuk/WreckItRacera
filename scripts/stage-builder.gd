@@ -85,6 +85,7 @@ func _ready() -> void:
 	build_jump_signs()
 	if ai_vehicle != null:
 		ai_vehicle.waypoints = make_waypoints()
+		build_ai_line()
 
 # Tarmac
 
@@ -228,6 +229,32 @@ func make_waypoints() -> PackedVector3Array:
 	for i in range(0, finish_index + 1):
 		wps.append(cell_centre(tile_cells[i]))
 	return wps
+
+func build_ai_line() -> void:
+	var route := PackedVector3Array()
+	for cell in tile_cells:
+		route.append(cell_centre(cell))
+	for i in range(0, path.size(), 2):
+		route.append(path[i] + Vector3.UP * height_at(path_s[i]))
+	var rounded := DrivingLine.new(DrivingLine.round_tile_corners(route), true)
+	var samples := maxi(roundi(rounded.length / 2.4), 8)
+	var spacing := rounded.length / samples
+	var centres := PackedVector3Array()
+	var directions := PackedVector3Array()
+	var limits := PackedVector2Array()
+	for i in samples:
+		var s := i * spacing
+		var point := rounded.point_at(s)
+		var tangent := rounded.point_at(s + spacing) - rounded.point_at(s - spacing)
+		centres.append(point)
+		directions.append(tangent.cross(Vector3.UP).normalized())
+		var limit := 0.0
+		if is_gravel(point):
+			var along := path_s[nearest_index(point)]
+			var join_clearance := smoothstep(0.0, 8.0, minf(along, length - along))
+			limit = maxf(half_width_at(along) - 1.4, 0.0) * join_clearance
+		limits.append(Vector2(-limit, limit))
+	ai_vehicle.set_ai_line(centres, DrivingLine.smooth_loop(centres, directions, limits))
 
 func nearest_index_s(s: float) -> int:
 	return clampi(int(round(s)), 0, path.size() - 1)
@@ -377,6 +404,7 @@ func build_jump_collision() -> void:
 	shape.backface_collision = true
 	var body := StaticBody3D.new()
 	body.name = "JumpCollision"
+	body.add_to_group("ramp_surface")
 	var collider := CollisionShape3D.new()
 	collider.shape = shape
 	body.add_child(collider)

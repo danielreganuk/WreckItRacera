@@ -13,8 +13,11 @@ extends Node3D
 # Press Escape during a race to go back to the menu (or to the track builder, when racing from it).
 
 const LIGHT_INTERVAL: float = 0.9          # a new pair of lights every this many seconds
+const MUSIC_RACE_DB: float = -5.0
+const MUSIC_RESULTS_DB: float = -13.0
 const LIGHTS_OUT_DELAY := Vector2(0.5, 1.6) # random hold with all five lit, like F1
 @export var finish_line := Vector3(3.746, 0, 3.746)   # under the start arch
+@export var music_theme: AudioStream
 
 @onready var ai_vehicle: Vehicle = $AIVehicle
 @onready var player: Vehicle = $Vehicle
@@ -23,6 +26,8 @@ var hud
 var beep_player: AudioStreamPlayer
 var beep_light: AudioStreamWAV
 var beep_go: AudioStreamWAV
+var music_player: AudioStreamPlayer
+var music_fade: Tween
 
 var start_time: float = 0.0
 var lights_lit: int = 0
@@ -58,6 +63,7 @@ func _ready() -> void:
 	ai_vehicle.ai_steer_gain = settings["steer_gain"]
 	ai_vehicle.ai_corner_caution = settings["corner_caution"]
 	ai_vehicle.ai_aim_error = settings["aim_error"]
+	ai_vehicle.ai_line_strength = settings["line_strength"]
 	sprint = get_tree().get_first_node_in_group("sprint_track") as StripBuilder
 	lap_limit = 1 if sprint != null else RaceSettings.laps
 	player.use_car(RaceSettings.car)
@@ -71,6 +77,12 @@ func _ready() -> void:
 	add_child(beep_player)
 	beep_light = make_beep(620.0, 0.18)
 	beep_go = make_beep(1240.0, 0.45)
+	if music_theme != null:
+		music_player = AudioStreamPlayer.new()
+		music_player.name = "RaceMusic"
+		music_player.stream = music_theme
+		music_player.volume_db = -52.0
+		add_child(music_player)
 
 	events = RaceEvents.new()
 	add_child(events)
@@ -171,6 +183,9 @@ func run_start_lights(delta: float) -> void:
 		hud.set_lights(0)
 		hud.hide_gantry()
 		play_beep(beep_go)
+		if music_player != null:
+			music_player.play()
+			fade_music(MUSIC_RACE_DB, 1.4)
 		for car in vehicles():
 			car.controls_locked = false
 		if events.interval > 0.0:
@@ -249,6 +264,8 @@ func finish_race() -> void:
 	player_finished = true
 	player.controls_locked = true
 	events.stop()
+	if music_player != null:
+		fade_music(MUSIC_RESULTS_DB, 1.1)
 	var previous: float = RaceSettings.best_lap_for(scene_file_path)
 	var new_record: bool = previous == 0.0 or best_lap < previous
 	if new_record:
@@ -257,6 +274,12 @@ func finish_race() -> void:
 	hud.show_toast("FINISH", "")
 	get_tree().create_timer(1.2).timeout.connect(func():
 		hud.show_results(place, progress.size(), race_time, best_lap, new_record))
+
+func fade_music(target_db: float, duration: float) -> void:
+	if music_fade != null:
+		music_fade.kill()
+	music_fade = create_tween()
+	music_fade.tween_property(music_player, "volume_db", target_db, duration).set_trans(Tween.TRANS_SINE)
 
 func place_of(car: Vehicle) -> int:
 	if finish_order.has(car):

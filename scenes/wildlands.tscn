@@ -4,6 +4,7 @@
 [ext_resource type="Script" uid="uid://b24bstassw26s" path="res://scripts/view.gd" id="2_view"]
 [ext_resource type="PackedScene" uid="uid://badoy1c127yhf" path="res://scenes/vehicle.tscn" id="3_vehicle"]
 [ext_resource type="Script" path="res://scripts/race.gd" id="4_race"]
+[ext_resource type="AudioStream" path="res://audio/music/wildlands.ogg" id="music"]
 [ext_resource type="Script" path="res://scripts/circuit-builder.gd" id="5_circuit"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
@@ -11,6 +12,7 @@ size = Vector3(270, 2, 260)
 
 [node name="Wildlands" type="Node3D"]
 script = ExtResource("4_race")
+music_theme = ExtResource("music")
 
 [node name="Environment" type="WorldEnvironment" parent="."]
 environment = ExtResource("1_env")

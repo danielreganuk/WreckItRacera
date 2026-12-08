@@ -130,19 +130,20 @@ static func format_time(seconds: float) -> String:
 #   max_throttle:   top throttle (lower is slower on straights)
 #   steer_gain:     how quickly it turns towards its target (lower is sloppier)
 #   corner_caution: how much it lifts off the throttle in turns (higher is more cautious)
-#   aim_error:      how far, in world units, its line wanders from the road centre
+#   aim_error:      how far, in world units, its aim wanders either side of its line
+#   line_strength:  how much of the optimised line to use on a circuit
 
 static func ai_settings() -> Dictionary:
 	var cfg: Dictionary
 	match difficulty:
 		Difficulty.EASY:
-			cfg = {"max_throttle": 0.6, "steer_gain": 1.4, "corner_caution": 0.6, "aim_error": 2.5}
+			cfg = {"max_throttle": 0.76, "steer_gain": 1.14, "corner_caution": 0.52, "aim_error": 0.95, "line_strength": 0.50}
 		Difficulty.HARD:
-			cfg = {"max_throttle": 0.95, "steer_gain": 2.6, "corner_caution": 0.25, "aim_error": 0.3}
+			cfg = {"max_throttle": 1.0, "steer_gain": 1.46, "corner_caution": 0.04, "aim_error": 0.0, "line_strength": 1.0}
 		_:
-			cfg = {"max_throttle": 0.8, "steer_gain": 2.0, "corner_caution": 0.45, "aim_error": 1.0}
+			cfg = {"max_throttle": 0.91, "steer_gain": 1.30, "corner_caution": 0.28, "aim_error": 0.40, "line_strength": 0.78}
 	if mode == Mode.RACE:
 		# Serious race mode: tighter racing line and slightly sharper pace
 		cfg["aim_error"] = float(cfg["aim_error"]) * 0.65
-		cfg["max_throttle"] = minf(float(cfg["max_throttle"]) + 0.03, 0.98)
+		cfg["max_throttle"] = minf(float(cfg["max_throttle"]) + 0.02, 1.0)
 	return cfg
