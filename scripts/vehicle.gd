@@ -249,7 +249,14 @@ func set_render_layer(node: Node) -> void:
 # Paint the body and set the race number on both doors
 
 func apply_livery() -> void:
-	if vehicle_body != null:
+	if car_index == RaceSettings.FORMULA_CAR_INDEX:
+		var model := vehicle_model.get_node_or_null("Model") as Node3D
+		if model != null:
+			var livery_idx: int = formula_livery if formula_livery >= 0 else RaceSettings.formula_livery
+			var livery: Dictionary = RaceSettings.formula_livery_info(livery_idx)
+			paint_color = livery["primary"]
+			paint_material = apply_formula_livery(model, livery_idx)
+	elif vehicle_body != null:
 		paint_material = apply_paint_to_body(vehicle_body, paint_color)
 	for side in ["NumberLeft", "NumberRight"]:
 		var label := get_node_or_null("Container/RallyKit/" + side) as Label3D
@@ -271,6 +278,71 @@ static func apply_paint_to_body(body: MeshInstance3D, color: Color) -> StandardM
 	body.set_surface_override_material(0, mat)
 	return mat
 
+static func apply_formula_livery(model: Node3D, livery_index: int = -1) -> StandardMaterial3D:
+	var livery: Dictionary = RaceSettings.formula_livery_info(livery_index)
+	var primary_color: Color = livery["primary"]
+	var accent_color: Color = livery["accent"]
+	var helmet_color: Color = livery["helmet"]
+	var tyre_ring_color: Color = livery["tyre_ring"]
+	var rim_color: Color = livery["rim"]
+	var paint_metallic: float = float(livery.get("metallic", 0.34))
+	var paint_roughness: float = float(livery.get("roughness", 0.25))
+	var paint_mat: StandardMaterial3D = null
+
+	var body := model.get_node_or_null("body") as MeshInstance3D
+	if body != null and body.mesh != null:
+		for s in body.mesh.get_surface_count():
+			var base_mat := body.mesh.surface_get_material(s) as StandardMaterial3D
+			var mat_name: String = base_mat.resource_name if base_mat != null else ""
+			if mat_name == "paint" or (s == 0 and mat_name == ""):
+				var mat := (base_mat.duplicate() if base_mat != null else StandardMaterial3D.new()) as StandardMaterial3D
+				mat.albedo_color = primary_color
+				mat.metallic = paint_metallic
+				mat.roughness = paint_roughness
+				mat.metallic_specular = 0.65
+				mat.clearcoat_enabled = true
+				mat.clearcoat = 1.0
+				mat.clearcoat_roughness = 0.07
+				body.set_surface_override_material(s, mat)
+				paint_mat = mat
+			elif mat_name == "accent":
+				var mat := base_mat.duplicate() as StandardMaterial3D
+				mat.albedo_color = accent_color
+				mat.metallic = minf(paint_metallic + 0.06, 0.78)
+				mat.roughness = clampf(paint_roughness, 0.18, 0.34)
+				mat.clearcoat_enabled = true
+				mat.clearcoat = 0.9
+				mat.clearcoat_roughness = 0.09
+				body.set_surface_override_material(s, mat)
+			elif mat_name == "helmet":
+				var mat := base_mat.duplicate() as StandardMaterial3D
+				mat.albedo_color = helmet_color
+				mat.metallic = 0.18
+				mat.roughness = 0.18
+				mat.clearcoat_enabled = true
+				mat.clearcoat = 1.0
+				mat.clearcoat_roughness = 0.06
+				body.set_surface_override_material(s, mat)
+
+	for wheel_name in ["wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right"]:
+		var wheel := model.get_node_or_null(wheel_name) as MeshInstance3D
+		if wheel == null or wheel.mesh == null:
+			continue
+		for s in wheel.mesh.get_surface_count():
+			var base_mat := wheel.mesh.surface_get_material(s) as StandardMaterial3D
+			if base_mat == null:
+				continue
+			if base_mat.resource_name == "tyre_ring":
+				var mat := base_mat.duplicate() as StandardMaterial3D
+				mat.albedo_color = tyre_ring_color
+				wheel.set_surface_override_material(s, mat)
+			elif base_mat.resource_name == "rim":
+				var mat := base_mat.duplicate() as StandardMaterial3D
+				mat.albedo_color = rim_color
+				wheel.set_surface_override_material(s, mat)
+
+	return paint_mat
+
 # Car choice: swap the model for another car's. 0 is the rally car the scene was built with,
 # 1 is the classic coupé (coupe-model.gd), and 2..7 are glTF car models with their own hero paint.
 
@@ -289,6 +361,7 @@ const MUSTANG_NUMBER_POSITION := Vector3(0.809, 0.525, 0.02)
 const FORMULA_PAINT := Color(0.06, 0.68, 0.66)
 const FORMULA_NUMBER_POSITION := Vector3(0.624, 0.375, -0.04)
 var car_index: int = 0
+var formula_livery: int = -1
 var scene_paint_color: Color
 
 static func create_car_spec(index: int, rally_paint: Color = RALLY_PAINT) -> Dictionary:
@@ -311,16 +384,19 @@ static func create_car_spec(index: int, rally_paint: Color = RALLY_PAINT) -> Dic
 			return {"model": preload("res://models/vehicle-rally.glb").instantiate(), "paint": rally_paint, "number_position": RALLY_NUMBER_POSITION}
 
 # Standalone visual copy of a car (model + painted livery + door numbers), used by the showroom
-static func build_showcase_car(index: int, number_text: String = "1") -> Node3D:
+static func build_showcase_car(index: int, number_text: String = "1", livery_index: int = -1) -> Node3D:
 	var root := Node3D.new()
 	var spec: Dictionary = create_car_spec(index, RALLY_PAINT)
 	var model: Node3D = spec["model"]
 	model.name = "Model"
 	model.scale = Vector3.ONE * 0.72
 	root.add_child(model)
-	var body := model.get_node_or_null("body") as MeshInstance3D
-	if body != null:
-		apply_paint_to_body(body, spec["paint"])
+	if index == RaceSettings.FORMULA_CAR_INDEX:
+		apply_formula_livery(model, livery_index)
+	else:
+		var body := model.get_node_or_null("body") as MeshInstance3D
+		if body != null:
+			apply_paint_to_body(body, spec["paint"])
 	var kit := preload("res://scenes/rally-kit.tscn").instantiate() as Node3D
 	kit.name = "RallyKit"
 	kit.scale = Vector3.ONE * 0.72
@@ -333,12 +409,16 @@ static func build_showcase_car(index: int, number_text: String = "1") -> Node3D:
 			label.position = Vector3(signf(label.position.x) * number_position.x, number_position.y, number_position.z)
 	return root
 
-func use_car(index: int) -> void:
+func use_car(index: int, livery_index: int = -1) -> void:
+	var resolved_livery: int = livery_index if livery_index >= 0 else RaceSettings.formula_livery
 	if index == car_index:
+		if index == RaceSettings.FORMULA_CAR_INDEX and formula_livery != resolved_livery:
+			set_formula_livery(resolved_livery)
 		return
 	if car_index == 0:
 		scene_paint_color = paint_color
 	car_index = index
+	formula_livery = resolved_livery if index == RaceSettings.FORMULA_CAR_INDEX else -1
 	var old_model := vehicle_model.get_node("Model")
 	vehicle_model.remove_child(old_model)
 	old_model.queue_free()
@@ -361,6 +441,11 @@ func use_car(index: int) -> void:
 			label.position = Vector3(signf(label.position.x) * number_position.x, number_position.y, number_position.z)
 	apply_livery()
 	set_render_layer(model)
+
+func set_formula_livery(livery_index: int) -> void:
+	formula_livery = posmod(livery_index, RaceSettings.FORMULA_LIVERIES.size())
+	if car_index == RaceSettings.FORMULA_CAR_INDEX:
+		apply_livery()
 
 # Functions
 
@@ -1559,7 +1644,12 @@ func set_charred(charred: bool) -> void:
 	if paint_material == null:
 		return
 	paint_material.albedo_color = CHARRED if charred else paint_color
-	paint_material.roughness = 0.95 if charred else 0.3
+	if car_index == RaceSettings.FORMULA_CAR_INDEX:
+		var livery: Dictionary = RaceSettings.formula_livery_info(formula_livery if formula_livery >= 0 else RaceSettings.formula_livery)
+		paint_material.roughness = 0.95 if charred else float(livery.get("roughness", 0.25))
+		paint_material.metallic = 0.0 if charred else float(livery.get("metallic", 0.34))
+	else:
+		paint_material.roughness = 0.95 if charred else 0.3
 	paint_material.clearcoat = 0.0 if charred else 1.0
 
 func set_body_visible(shown: bool) -> void:

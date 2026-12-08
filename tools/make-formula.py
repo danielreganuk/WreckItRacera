@@ -25,15 +25,16 @@ WHEEL_HALF_FRONT = 0.145
 WHEEL_HALF_REAR = 0.170
 
 MATERIALS = [
-    ("paint", (0.06, 0.68, 0.66, 1.0), 0.34, 0.25, None),               # Petronas Teal / Cyan metallic
+    ("paint", (0.06, 0.68, 0.66, 1.0), 0.34, 0.25, None),               # Primary livery body paint (surface 0)
+    ("accent", (0.86, 0.89, 0.92, 1.0), 0.30, 0.24, None),              # Secondary livery wings, stripes & shark fin
     ("carbon", (0.018, 0.020, 0.024, 1.0), 0.08, 0.38, None),           # carbon floor, wings, halo, suspension
     ("trim", (0.012, 0.014, 0.018, 1.0), 0.0, 0.56, None),              # radiator ducts, cockpit tub, visor
     ("glass", (0.025, 0.035, 0.055, 1.0), 0.35, 0.05, None),            # helmet visor
     ("chrome", (0.88, 0.90, 0.94, 1.0), 0.85, 0.18, None),              # central exhaust & hub nuts
     ("gunmetal", (0.24, 0.26, 0.30, 1.0), 0.72, 0.28, None),            # rim accent
     ("decal_white", (0.96, 0.96, 0.95, 1.0), 0.0, 0.42, None),          # sidepod number roundel
-    ("helmet", (0.98, 0.82, 0.10, 1.0), 0.15, 0.18, None),              # bright yellow racing driver helmet!
-    ("tyre_ring", (0.95, 0.78, 0.10, 1.0), 0.0, 0.45, None),            # Pirelli-style yellow sidewall ring!
+    ("helmet", (0.98, 0.82, 0.10, 1.0), 0.15, 0.18, None),              # racing driver helmet
+    ("tyre_ring", (0.95, 0.78, 0.10, 1.0), 0.0, 0.45, None),            # Pirelli-style sidewall compound ring
     ("light_tail", (1.0, 0.05, 0.03, 1.0), 0.0, 0.12, (1.0, 0.08, 0.03)), # glowing F1 rear rain light
     ("tyre", (0.022, 0.024, 0.028, 1.0), 0.0, 0.88, None),              # fat F1 racing slicks
     ("rim", (0.030, 0.032, 0.038, 1.0), 0.38, 0.30, None),              # black F1 wheels
@@ -63,7 +64,7 @@ def mono_profile(z):
         (wl, yb + 0.015, "carbon"),
         (mw, my, "paint"),
         (sw, cb.lerp(my, top, 0.65), "paint"),
-        (tw, top - 0.012, "paint"),
+        (tw, top - 0.012, "stripe"),
         (0.0, top + 0.012, "end"),
     ]
 
@@ -72,8 +73,10 @@ def mono_mat(label, zm, x_abs):
     if label == "carbon":
         return "carbon"
     # Dark open cockpit tub cutout visually on top between z = 0.34 and -0.22
-    if label == "paint" and -0.22 < zm < 0.36 and x_abs < 0.19:
+    if label in ("paint", "stripe") and -0.22 < zm < 0.36 and x_abs < 0.19:
         return "trim"
+    if label == "stripe" and (0.36 <= zm <= 1.48 or -1.15 < zm < -0.24):
+        return "accent"
     return "paint"
 
 
@@ -112,7 +115,7 @@ def build_sidepods(m):
             n = len(r0)
             for k in range(n):
                 k2 = (k + 1) % n
-                mat = "carbon" if k == 0 else "paint"
+                mat = "carbon" if k == 0 else ("accent" if k == 4 else "paint")
                 m.quad_out(mat, [r0[k], r0[k2], r1[k2], r1[k]], mid)
         # Front dark radiator intake mouth + rear cooling exit
         m.poly("trim", rings[0], (0, 0, 1))
@@ -137,11 +140,11 @@ def build_aero_and_cockpit(m):
     # Lower carbon mainplane
     mp = [(-fw_w, 0.108, 1.30), (-fw_w, 0.108, 1.56), (-fw_w, 0.135, 1.56), (-fw_w, 0.145, 1.30)]
     m.prism("carbon", mp, [(fw_w, y, z) for (_, y, z) in mp])
-    # Upper teal aero flaps flanking the nose cone
+    # Upper livery accent aero flaps flanking the nose cone
     for side in (1, -1):
         fx0, fx1 = sorted([side * 0.14, side * fw_w])
         fl = [(fx0, 0.142, 1.24), (fx0, 0.125, 1.46), (fx0, 0.150, 1.46), (fx0, 0.205, 1.24)]
-        m.prism("paint", fl, [(fx1, y, z) for (_, y, z) in fl])
+        m.prism("accent", fl, [(fx1, y, z) for (_, y, z) in fl])
         # Front wing endplates
         ex0, ex1 = side * fw_w, side * (fw_w + 0.018)
         ep = [(ex0, 0.105, 1.22), (ex0, 0.105, 1.57), (ex0, 0.215, 1.52), (ex0, 0.265, 1.22)]
@@ -202,14 +205,14 @@ def build_aero_and_cockpit(m):
                     (0.065, 0.84, -0.43), (-0.065, 0.84, -0.43)], (0, 0, 1))
     # Shark fin engine cover spine
     sf_l = [(-0.012, 0.66, -0.46), (-0.012, 0.855, -0.48), (-0.012, 0.785, -1.16), (-0.012, 0.52, -1.18)]
-    m.prism("paint", sf_l, [(0.012, y, z) for (_, y, z) in sf_l])
+    m.prism("accent", sf_l, [(0.012, y, z) for (_, y, z) in sf_l])
     # Top T-cam above the airbox!
     m.box("carbon", (-0.012, 0.855, -0.46), (0.012, 0.935, -0.41))
     m.box("helmet", (-0.11, 0.920, -0.455), (0.11, 0.950, -0.415))
     # Wing mirrors on sleek stalks
     for side in (1, -1):
         m.tube("carbon", (side * 0.26, 0.54, 0.30), (side * 0.52, 0.59, 0.26), 0.011, segments=8)
-        m.box("paint", (min(side * 0.48, side * 0.60), 0.575, 0.22),
+        m.box("accent", (min(side * 0.48, side * 0.60), 0.575, 0.22),
               (max(side * 0.48, side * 0.60), 0.625, 0.29))
 
     # 5. Tall high-downforce F1 REAR WING + rear diffuser + central exhaust + glowing red F1 RAIN LIGHT!
@@ -217,11 +220,11 @@ def build_aero_and_cockpit(m):
     # Central swan-neck pylon
     pyl = [(-0.018, 0.42, -1.24), (-0.018, 0.40, -1.38), (-0.018, 0.89, -1.44), (-0.018, 0.89, -1.32)]
     m.prism("carbon", pyl, [(0.018, y, z) for (_, y, z) in pyl])
-    # Main lower carbon rear wing plane + upper teal DRS flap!
+    # Main lower carbon rear wing plane + upper livery-accent DRS flap!
     rw1 = [(-rw_w, 0.825, -1.24), (-rw_w, 0.855, -1.48), (-rw_w, 0.880, -1.48), (-rw_w, 0.848, -1.24)]
     m.prism("carbon", rw1, [(rw_w, y, z) for (_, y, z) in rw1])
     rw2 = [(-rw_w, 0.905, -1.34), (-rw_w, 0.975, -1.52), (-rw_w, 0.996, -1.52), (-rw_w, 0.928, -1.34)]
-    m.prism("paint", rw2, [(rw_w, y, z) for (_, y, z) in rw2])
+    m.prism("accent", rw2, [(rw_w, y, z) for (_, y, z) in rw2])
     # Tall sleek tapered carbon rear wing endplates
     for side in (1, -1):
         ex0, ex1 = side * rw_w, side * (rw_w + 0.016)
