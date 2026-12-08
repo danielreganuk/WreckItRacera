@@ -296,11 +296,11 @@ func _rebuild_tags(tags: Array, accent: Color) -> void:
 		child.queue_free()
 	for tag in tags:
 		var badge := PanelContainer.new()
-		var is_bridge_tag: bool = str(tag).contains("BRIDGE")
-		var bg := Color(accent.r, accent.g, accent.b, 0.24) if is_bridge_tag else Color(1, 1, 1, 0.08)
-		var border := accent if is_bridge_tag else Color(1, 1, 1, 0.22)
+		var is_highlight: bool = str(tag).contains("BRIDGE") or str(tag) == "F1 GP"
+		var bg := Color(accent.r, accent.g, accent.b, 0.24) if is_highlight else Color(1, 1, 1, 0.08)
+		var border := accent if is_highlight else Color(1, 1, 1, 0.22)
 		badge.add_theme_stylebox_override("panel", UIStyle.box(bg, 6, 5, border, 1))
-		var lbl := UIStyle.label(str(tag), 12, true, Color.WHITE if is_bridge_tag else UIStyle.MUTED)
+		var lbl := UIStyle.label(str(tag), 12, true, Color.WHITE if is_highlight else UIStyle.MUTED)
 		badge.add_child(lbl)
 		tags_box.add_child(badge)
 

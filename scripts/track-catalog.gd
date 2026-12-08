@@ -19,6 +19,112 @@ static func get_config(track_id: String) -> Dictionary:
 
 static func _build_catalog() -> Dictionary:
 	return {
+		"monza": {
+			"id": "monza",
+			"theme": "ITALIAN F1 GP",
+			"f1": true,
+			"accent": Color(0.86, 0.13, 0.10),
+			"bg_tint": Color(0.06, 0.14, 0.09),
+			"banner": "MONZA GP · TEMPLE OF SPEED",
+			"seed": 1922,
+			"build_ground_mesh": true,
+			"build_default_grandstand": true,
+			"points": PackedVector2Array([
+				Vector2(0, 56), Vector2(0, 28), Vector2(0, 0), Vector2(0, -28), Vector2(0, -56),
+				Vector2(8, -76), Vector2(26, -84), Vector2(44, -80),
+				Vector2(62, -92), Vector2(86, -98), Vector2(112, -94),
+				Vector2(134, -80), Vector2(148, -68), Vector2(162, -64),
+				Vector2(172, -46), Vector2(174, -22),
+				Vector2(160, -4), Vector2(154, 14), Vector2(164, 34), Vector2(158, 52),
+				Vector2(142, 66), Vector2(124, 68),
+				Vector2(108, 82), Vector2(84, 92), Vector2(54, 96), Vector2(24, 94), Vector2(6, 80),
+			]),
+			"finish_point": Vector2(0, 10),
+			"grid_point": Vector2(0, 18),
+			"pit_entry": Vector2(0, 44),
+			"pit_exit": Vector2(0, -50),
+			"pit_side": 1.0,
+			"bridges": [],
+			"sections_t": [
+				{"t": 0.0, "surface": T, "width": 5.8},
+			],
+			"kickers_t": [],
+			"whoops_t": [],
+			"boost_pads_t": [0.15, 0.35, 0.86],
+			"fords_t": [],
+			"palettes": {
+				T: [Color(0.18, 0.46, 0.24), Color(0.15, 0.39, 0.20), Color(0.28, 0.29, 0.32), Color(0.16, 0.17, 0.20), Color(0.12, 0.13, 0.15), Color(0.20, 0.21, 0.24)],
+			},
+			"gate_names": {},
+			"gate_colours": {},
+			"barrier_style": {
+				"kind": "f1_kerb",
+				"colors": [Color(0.0, 0.56, 0.28), Color(0.95, 0.95, 0.94), Color(0.86, 0.13, 0.10)],
+				"post": Color(0.28, 0.30, 0.34),
+			},
+			"env": {
+				"bg": Color(0.46, 0.72, 0.96),
+				"ambient": Color(0.68, 0.78, 0.90),
+				"ambient_energy": 0.95,
+				"sun_color": Color(1.0, 0.96, 0.88),
+				"sun_energy": 1.38,
+				"glow": 0.85,
+			},
+		},
+
+		"brazil": {
+			"id": "brazil",
+			"theme": "SÃO PAULO F1 GP",
+			"f1": true,
+			"accent": Color(1.0, 0.82, 0.08),
+			"bg_tint": Color(0.06, 0.15, 0.10),
+			"banner": "INTERLAGOS · BRAZIL GP",
+			"seed": 1940,
+			"build_ground_mesh": true,
+			"build_default_grandstand": true,
+			"points": PackedVector2Array([
+				Vector2(0, -44), Vector2(0, -18), Vector2(0, 8), Vector2(0, 34), Vector2(0, 54),
+				Vector2(12, 74), Vector2(32, 82), Vector2(50, 78),
+				Vector2(68, 88), Vector2(94, 88), Vector2(118, 76), Vector2(140, 56), Vector2(156, 30),
+				Vector2(164, 0), Vector2(158, -28), Vector2(138, -46), Vector2(112, -44),
+				Vector2(92, -28), Vector2(92, -2), Vector2(110, 14), Vector2(116, 34),
+				Vector2(102, 52), Vector2(80, 50), Vector2(68, 34), Vector2(52, 18),
+				Vector2(44, -2), Vector2(56, -22), Vector2(60, -46), Vector2(46, -66),
+				Vector2(22, -74), Vector2(6, -64),
+			]),
+			"finish_point": Vector2(0, -6),
+			"grid_point": Vector2(0, -14),
+			"pit_entry": Vector2(0, -38),
+			"pit_exit": Vector2(0, 48),
+			"pit_side": -1.0,
+			"bridges": [],
+			"sections_t": [
+				{"t": 0.0, "surface": T, "width": 5.8},
+			],
+			"kickers_t": [],
+			"whoops_t": [],
+			"boost_pads_t": [0.10, 0.31, 0.95],
+			"fords_t": [],
+			"palettes": {
+				T: [Color(0.20, 0.50, 0.25), Color(0.17, 0.42, 0.21), Color(0.29, 0.30, 0.33), Color(0.17, 0.18, 0.21), Color(0.13, 0.14, 0.16), Color(0.21, 0.22, 0.25)],
+			},
+			"gate_names": {},
+			"gate_colours": {},
+			"barrier_style": {
+				"kind": "f1_kerb",
+				"colors": [Color(0.0, 0.60, 0.25), Color(1.0, 0.82, 0.08), Color(0.95, 0.95, 0.94)],
+				"post": Color(0.28, 0.30, 0.34),
+			},
+			"env": {
+				"bg": Color(0.42, 0.74, 0.94),
+				"ambient": Color(0.72, 0.80, 0.86),
+				"ambient_energy": 0.98,
+				"sun_color": Color(1.0, 0.94, 0.80),
+				"sun_energy": 1.42,
+				"glow": 0.85,
+			},
+		},
+
 		"space": {
 			"id": "space",
 			"theme": "SPACE STATION",
@@ -609,6 +715,8 @@ static func preview_for(track_entry: Dictionary) -> Dictionary:
 		var pts: PackedVector2Array = sample_loop(cfg["points"], 14)
 		var length_m: int = _polyline_length(pts, true)
 		var tags: Array[String] = []
+		if bool(cfg.get("f1", false)):
+			tags.append("F1 GP")
 		var brs: Array = cfg.get("bridges", [])
 		if not brs.is_empty():
 			tags.append("BRIDGE" if brs.size() == 1 else "%d BRIDGES" % brs.size())
@@ -621,7 +729,7 @@ static func preview_for(track_entry: Dictionary) -> Dictionary:
 		if not cfg.get("fords_t", []).is_empty():
 			tags.append("SPLASH")
 		if not cfg.get("boost_pads_t", []).is_empty():
-			tags.append("BOOSTS")
+			tags.append("DRS" if bool(cfg.get("f1", false)) else "BOOSTS")
 		return {
 			"pts": pts,
 			"closed": true,
