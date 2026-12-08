@@ -12,7 +12,15 @@ static var mode: Mode = Mode.ARCADE
 const LAP_CHOICES: Array[int] = [1, 3, 5, 10]
 static var laps: int = 3
 
+const MIN_AI: int = 0
+const MAX_AI: int = 11
+static var ai_count: int = 1
+
 const TRACKS: Array[Dictionary] = [
+	{"id": "monza", "name": "MONZA GP", "scene": "res://scenes/track-monza.tscn", "f1": true,
+		"blurb": "F1 Temple of Speed! Blast down DRS straights, nail Variante del Rettifilo, Lesmo, Ascari and Parabolica."},
+	{"id": "brazil", "name": "BRAZIL GP", "scene": "res://scenes/track-brazil.tscn", "f1": true,
+		"blurb": "Interlagos F1 circuit! Dive into the Senna S, tackle the technical infield hairpins and fly up Subida dos Boxes."},
 	{"id": "space", "name": "STARLIGHT ORBIT", "scene": "res://scenes/track-space.tscn",
 		"blurb": "Floating orbital highway among ringed planets, with an Orbital Overpass bridge and Zero-G ice deck."},
 	{"id": "tesco", "name": "TESCO CAR PARK", "scene": "res://scenes/track-tesco.tscn",
@@ -70,7 +78,9 @@ static func power_ups_enabled() -> bool:
 static func active_event_interval() -> float:
 	return event_interval() if is_arcade() else 0.0
 
-# The player's car. The rival always drives the rally car.
+# The player's car. AI opponents drive varied cars (or F1 cars with distinct liveries on F1 circuits).
+const FORMULA_CAR_INDEX: int = 7
+
 const CARS: Array[Dictionary] = [
 	{"name": "RALLY", "subtitle": "Group B Rally · All-Terrain Icon", "color": Color(0.95, 0.96, 0.98)},
 	{"name": "CLASSIC", "subtitle": "80s Rally Coupé · Boxy Street Legend", "color": Color(0.86, 0.15, 0.19)},
@@ -82,6 +92,51 @@ const CARS: Array[Dictionary] = [
 	{"name": "FORMULA", "subtitle": "Open-Wheel Formula · Downforce Racer", "color": Color(0.06, 0.68, 0.66)},
 ]
 static var car: int = 0
+
+# Selectable F1 liveries for the Formula car (primary chassis, aero accent, helmet, tyre sidewall ring, rims)
+const FORMULA_LIVERIES: Array[Dictionary] = [
+	{"id": "petronas", "name": "PETRONAS TEAL", "primary": Color(0.06, 0.68, 0.66), "accent": Color(0.86, 0.89, 0.92),
+		"helmet": Color(0.98, 0.82, 0.10), "tyre_ring": Color(0.95, 0.78, 0.10), "rim": Color(0.04, 0.05, 0.06),
+		"metallic": 0.34, "roughness": 0.25},
+	{"id": "scuderia", "name": "SCUDERIA ROSSO", "primary": Color(0.86, 0.05, 0.07), "accent": Color(1.0, 0.85, 0.08),
+		"helmet": Color(0.96, 0.96, 0.96), "tyre_ring": Color(0.92, 0.12, 0.12), "rim": Color(0.08, 0.08, 0.10),
+		"metallic": 0.22, "roughness": 0.22},
+	{"id": "papaya", "name": "PAPAYA ORANGE", "primary": Color(1.0, 0.48, 0.02), "accent": Color(0.06, 0.60, 0.92),
+		"helmet": Color(0.14, 0.16, 0.20), "tyre_ring": Color(0.95, 0.78, 0.10), "rim": Color(0.08, 0.09, 0.11),
+		"metallic": 0.18, "roughness": 0.24},
+	{"id": "bull", "name": "BULL RACING", "primary": Color(0.09, 0.14, 0.34), "accent": Color(0.92, 0.14, 0.18),
+		"helmet": Color(1.0, 0.82, 0.06), "tyre_ring": Color(0.92, 0.12, 0.12), "rim": Color(0.10, 0.11, 0.16),
+		"metallic": 0.32, "roughness": 0.34},
+	{"id": "silver", "name": "SILVER ARROWS", "primary": Color(0.72, 0.76, 0.82), "accent": Color(0.02, 0.82, 0.74),
+		"helmet": Color(0.10, 0.12, 0.15), "tyre_ring": Color(0.94, 0.94, 0.94), "rim": Color(0.14, 0.16, 0.20),
+		"metallic": 0.72, "roughness": 0.20},
+	{"id": "aston", "name": "BRITISH GREEN", "primary": Color(0.02, 0.36, 0.28), "accent": Color(0.78, 0.94, 0.16),
+		"helmet": Color(0.06, 0.20, 0.16), "tyre_ring": Color(0.95, 0.78, 0.10), "rim": Color(0.10, 0.12, 0.12),
+		"metallic": 0.48, "roughness": 0.22},
+	{"id": "alpine", "name": "ALPINE BLEU", "primary": Color(0.06, 0.42, 0.86), "accent": Color(0.96, 0.40, 0.66),
+		"helmet": Color(0.96, 0.96, 0.98), "tyre_ring": Color(0.92, 0.12, 0.12), "rim": Color(0.08, 0.10, 0.14),
+		"metallic": 0.36, "roughness": 0.24},
+	{"id": "lotus", "name": "MONACO GOLD", "primary": Color(0.06, 0.07, 0.09), "accent": Color(0.90, 0.72, 0.22),
+		"helmet": Color(0.90, 0.72, 0.22), "tyre_ring": Color(0.95, 0.78, 0.10), "rim": Color(0.84, 0.66, 0.20),
+		"metallic": 0.42, "roughness": 0.22},
+	{"id": "gulf", "name": "GULF HERITAGE", "primary": Color(0.32, 0.72, 0.92), "accent": Color(1.0, 0.42, 0.08),
+		"helmet": Color(0.96, 0.96, 0.96), "tyre_ring": Color(0.94, 0.94, 0.94), "rim": Color(0.12, 0.14, 0.16),
+		"metallic": 0.20, "roughness": 0.26},
+	{"id": "senna", "name": "SAO PAULO SENNA", "primary": Color(1.0, 0.80, 0.04), "accent": Color(0.02, 0.56, 0.24),
+		"helmet": Color(0.04, 0.24, 0.68), "tyre_ring": Color(0.95, 0.78, 0.10), "rim": Color(0.09, 0.10, 0.13),
+		"metallic": 0.24, "roughness": 0.24},
+]
+static var formula_livery: int = 0
+
+static func formula_livery_info(index: int = -1) -> Dictionary:
+	var idx: int = formula_livery if index < 0 else index
+	return FORMULA_LIVERIES[posmod(idx, FORMULA_LIVERIES.size())]
+
+static func is_f1_track(index: int = -1) -> bool:
+	var idx: int = track if index < 0 else index
+	if idx < 0 or idx >= TRACKS.size():
+		return false
+	return bool(TRACKS[idx].get("f1", false))
 
 static func track_scene() -> String:
 	return TRACKS[track]["scene"]

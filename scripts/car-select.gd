@@ -6,12 +6,14 @@ extends Control
 # with a strip of clickable 3D preview cards along the bottom.
 
 signal car_chosen(index: int)
+signal livery_chosen(index: int)
 signal closed
 
 static var _thumb_cache: Dictionary = {}   # car index -> ImageTexture
 static var _generating_thumbs: bool = false
 
 var selected: int = 0
+var selected_livery: int = 0
 var dragging: bool = false
 var drag_last_x: float = 0.0
 
@@ -25,15 +27,22 @@ var next_button: Button
 var stage_viewport: SubViewport
 var turntable: Node3D
 var car_holder: Node3D
+var livery_panel: PanelContainer
+var livery_name_label: Label
+var livery_buttons: Array[Button] = []
 var preview_cards: Array[Button] = []
 var preview_thumbs: Array[TextureRect] = []
+var preview_stripes: Array[ColorRect] = []
 var preview_names: Array[Label] = []
 var preview_scroll: ScrollContainer
+var _refreshing_formula_thumb: bool = false
+var _formula_thumb_dirty: bool = false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
+	selected_livery = RaceSettings.formula_livery
 	build_ui()
 	select_car(RaceSettings.car, false)
 
@@ -54,11 +63,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_RIGHT, KEY_D:
 				step_car(1)
 				get_viewport().set_input_as_handled()
+			KEY_UP, KEY_W:
+				if selected == RaceSettings.FORMULA_CAR_INDEX:
+					step_livery(-1)
+					get_viewport().set_input_as_handled()
+			KEY_DOWN, KEY_S:
+				if selected == RaceSettings.FORMULA_CAR_INDEX:
+					step_livery(1)
+					get_viewport().set_input_as_handled()
 			KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER:
 				close_panel()
 				get_viewport().set_input_as_handled()
 
 func open_panel(current_index: int) -> void:
+	selected_livery = RaceSettings.formula_livery
 	select_car(current_index, false)
 	if turntable != null:
 		turntable.rotation_degrees.y = 34.0
@@ -84,14 +102,50 @@ func step_car(delta: int) -> void:
 	var next := (selected + delta + count) % count
 	select_car(next, true)
 
+func step_livery(delta: int) -> void:
+	var count := RaceSettings.FORMULA_LIVERIES.size()
+	var next := (selected_livery + delta + count) % count
+	select_livery(next, true)
+
+func select_livery(index: int, emit_change: bool = true) -> void:
+	var count := RaceSettings.FORMULA_LIVERIES.size()
+	selected_livery = posmod(index, count)
+	RaceSettings.formula_livery = selected_livery
+	update_livery_bar()
+	if selected == RaceSettings.FORMULA_CAR_INDEX:
+		var livery: Dictionary = RaceSettings.formula_livery_info(selected_livery)
+		car_subtitle.text = "Open-Wheel Formula · %s" % livery["name"]
+		accent_bar.color = livery["primary"]
+		if car_holder != null:
+			var car_node := car_holder.get_child(0) if car_holder.get_child_count() > 0 else null
+			var model := car_node.get_node_or_null("Model") as Node3D if car_node != null else null
+			if model != null:
+				Vehicle.apply_formula_livery(model, selected_livery)
+			else:
+				rebuild_showcase_car(selected)
+	if RaceSettings.FORMULA_CAR_INDEX < preview_stripes.size():
+		preview_stripes[RaceSettings.FORMULA_CAR_INDEX].color = RaceSettings.formula_livery_info(selected_livery)["primary"]
+	_refresh_formula_thumbnail()
+	if emit_change:
+		livery_chosen.emit(selected_livery)
+
 func select_car(index: int, emit_change: bool = true) -> void:
 	var count := RaceSettings.CARS.size()
 	selected = clampi(index, 0, count - 1)
 	var info: Dictionary = RaceSettings.CARS[selected]
 	car_title.text = info["name"]
 	car_counter.text = "%d / %d" % [selected + 1, count]
-	car_subtitle.text = info.get("subtitle", "")
-	accent_bar.color = info.get("color", UIStyle.YELLOW)
+	var is_formula := selected == RaceSettings.FORMULA_CAR_INDEX
+	if is_formula:
+		var livery: Dictionary = RaceSettings.formula_livery_info(selected_livery)
+		car_subtitle.text = "Open-Wheel Formula · %s" % livery["name"]
+		accent_bar.color = livery["primary"]
+	else:
+		car_subtitle.text = info.get("subtitle", "")
+		accent_bar.color = info.get("color", UIStyle.YELLOW)
+	if livery_panel != null:
+		livery_panel.visible = is_formula
+		update_livery_bar()
 	if turntable != null and emit_change:
 		turntable.rotation_degrees.y = 34.0
 	rebuild_showcase_car(selected)
@@ -228,6 +282,36 @@ func build_ui() -> void:
 	next_button.pressed.connect(step_car.bind(1))
 	stage_row.add_child(next_button)
 
+	# Formula F1 Livery selector bar (visible when FORMULA is selected)
+	livery_panel = PanelContainer.new()
+	livery_panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 12, 8, Color(1, 1, 1, 0.14), 1))
+	livery_panel.visible = false
+	root_col.add_child(livery_panel)
+
+	var livery_row := HBoxContainer.new()
+	livery_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	livery_row.add_theme_constant_override("separation", 12)
+	livery_panel.add_child(livery_row)
+
+	var livery_tag := UIStyle.label("F1 LIVERY", 13, true, UIStyle.YELLOW)
+	livery_row.add_child(livery_tag)
+
+	livery_name_label = UIStyle.label("", 15, true, Color.WHITE)
+	livery_name_label.custom_minimum_size = Vector2(158, 0)
+	livery_row.add_child(livery_name_label)
+
+	var swatches_row := HBoxContainer.new()
+	swatches_row.add_theme_constant_override("separation", 6)
+	livery_row.add_child(swatches_row)
+
+	for i in RaceSettings.FORMULA_LIVERIES.size():
+		var swatch := build_livery_button(i)
+		swatches_row.add_child(swatch)
+		livery_buttons.append(swatch)
+
+	var livery_hint := UIStyle.label("↑ / ↓ LIVERY", 11, false, UIStyle.MUTED)
+	livery_row.add_child(livery_hint)
+
 	# Bottom strip: clickable preview cards for every car
 	var strip_panel := PanelContainer.new()
 	strip_panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 14, 10, Color(1, 1, 1, 0.12), 1))
@@ -300,9 +384,10 @@ func build_preview_card(index: int) -> Button:
 
 	var stripe := ColorRect.new()
 	stripe.custom_minimum_size = Vector2(0, 3)
-	stripe.color = info.get("color", UIStyle.YELLOW)
+	stripe.color = RaceSettings.formula_livery_info()["primary"] if index == RaceSettings.FORMULA_CAR_INDEX else info.get("color", UIStyle.YELLOW)
 	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(stripe)
+	preview_stripes.append(stripe)
 
 	var name_label := UIStyle.label(info["name"], 14, true, Color.WHITE)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -311,6 +396,58 @@ func build_preview_card(index: int) -> Button:
 	preview_names.append(name_label)
 
 	return card
+
+func build_livery_button(index: int) -> Button:
+	var livery: Dictionary = RaceSettings.FORMULA_LIVERIES[index]
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(54, 34)
+	btn.tooltip_text = livery["name"]
+	btn.pressed.connect(select_livery.bind(index, true))
+
+	var box := MarginContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.add_theme_constant_override("margin_left", 4)
+	box.add_theme_constant_override("margin_right", 4)
+	box.add_theme_constant_override("margin_top", 4)
+	box.add_theme_constant_override("margin_bottom", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(box)
+
+	var split := VBoxContainer.new()
+	split.add_theme_constant_override("separation", 0)
+	split.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(split)
+
+	var primary := ColorRect.new()
+	primary.color = livery["primary"]
+	primary.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	primary.size_flags_stretch_ratio = 2.2
+	primary.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	split.add_child(primary)
+
+	var accent := ColorRect.new()
+	accent.color = livery["accent"]
+	accent.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	accent.size_flags_stretch_ratio = 1.0
+	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	split.add_child(accent)
+
+	return btn
+
+func update_livery_bar() -> void:
+	if livery_name_label != null:
+		livery_name_label.text = RaceSettings.formula_livery_info(selected_livery)["name"]
+	for i in livery_buttons.size():
+		var btn := livery_buttons[i]
+		var chosen := i == selected_livery
+		var edge := UIStyle.YELLOW if chosen else Color(1, 1, 1, 0.22)
+		var hover_edge := UIStyle.YELLOW if chosen else Color(1, 1, 1, 0.65)
+		var fill := Color(1.0, 0.78, 0.15, 0.22) if chosen else Color(1, 1, 1, 0.06)
+		var border := 3 if chosen else 1
+		btn.add_theme_stylebox_override("normal", UIStyle.box(fill, 7, 0, edge, border))
+		btn.add_theme_stylebox_override("hover", UIStyle.box(Color(1, 1, 1, 0.14), 7, 0, hover_edge, 2))
+		btn.add_theme_stylebox_override("pressed", UIStyle.box(fill, 7, 0, UIStyle.YELLOW, 3))
+		btn.add_theme_stylebox_override("focus", UIStyle.box(fill, 7, 0, Color.WHITE, 3))
 
 func update_preview_cards() -> void:
 	for i in preview_cards.size():
@@ -394,7 +531,8 @@ func rebuild_showcase_car(index: int) -> void:
 	for child in car_holder.get_children():
 		car_holder.remove_child(child)
 		child.queue_free()
-	var car := Vehicle.build_showcase_car(index, "1")
+	var livery_idx: int = selected_livery if index == RaceSettings.FORMULA_CAR_INDEX else -1
+	var car := Vehicle.build_showcase_car(index, "1", livery_idx)
 	car_holder.add_child(car)
 
 static func setup_studio_lighting(parent: Node3D) -> void:
@@ -477,7 +615,8 @@ func _capture_all_thumbnails() -> void:
 		for child in holder.get_children():
 			holder.remove_child(child)
 			child.queue_free()
-		holder.add_child(Vehicle.build_showcase_car(i, str(i + 1)))
+		var livery_idx: int = selected_livery if i == RaceSettings.FORMULA_CAR_INDEX else -1
+		holder.add_child(Vehicle.build_showcase_car(i, str(i + 1), livery_idx))
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		if not is_inside_tree():
@@ -493,3 +632,55 @@ func _capture_all_thumbnails() -> void:
 		vp.queue_free()
 	_generating_thumbs = false
 	apply_cached_thumbnails()
+	if _formula_thumb_dirty:
+		_refresh_formula_thumbnail()
+
+func _refresh_formula_thumbnail() -> void:
+	if not is_inside_tree():
+		return
+	_formula_thumb_dirty = true
+	if _refreshing_formula_thumb or _generating_thumbs:
+		return
+	_refreshing_formula_thumb = true
+	var vp := SubViewport.new()
+	vp.size = Vector2i(256, 144)
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.msaa_3d = Viewport.MSAA_2X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+
+	var root3d := Node3D.new()
+	vp.add_child(root3d)
+	setup_studio_lighting(root3d)
+
+	var cam := Camera3D.new()
+	cam.fov = 28.0
+	root3d.add_child(cam)
+	cam.look_at_from_position(Vector3(2.25, 1.02, 2.55), Vector3(0.0, 0.34, 0.04), Vector3.UP)
+	cam.current = true
+
+	var holder := Node3D.new()
+	root3d.add_child(holder)
+
+	while _formula_thumb_dirty and is_inside_tree():
+		_formula_thumb_dirty = false
+		for child in holder.get_children():
+			holder.remove_child(child)
+			child.queue_free()
+		var idx := RaceSettings.FORMULA_CAR_INDEX
+		holder.add_child(Vehicle.build_showcase_car(idx, str(idx + 1), selected_livery))
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			break
+		var img := vp.get_texture().get_image()
+		if img != null and not img.is_empty():
+			var tex := ImageTexture.create_from_image(img)
+			_thumb_cache[idx] = tex
+			if idx < preview_thumbs.size() and is_instance_valid(preview_thumbs[idx]):
+				preview_thumbs[idx].texture = tex
+
+	if is_instance_valid(vp):
+		vp.queue_free()
+	_refreshing_formula_thumb = false

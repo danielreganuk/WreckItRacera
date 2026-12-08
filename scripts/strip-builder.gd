@@ -59,6 +59,7 @@ const CRATE := [Color(0.72, 0.5, 0.3), Color(0.64, 0.43, 0.25), Color(0.8, 0.6, 
 var waypoints := PackedVector3Array()          # the AI's, from its grid slot
 var player_waypoints := PackedVector3Array()   # the same from the player's slot (for the menu, where it drives itself)
 var in_race: bool = false
+var behind_len: float = BEHIND
 var off_track: Dictionary = {}    # Vehicle -> seconds out of the barriers
 var stuck_for: Dictionary = {}    # Vehicle -> seconds an AI car has sat pinned
 
@@ -71,6 +72,8 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	in_race = get_parent().has_method("finish_race")
+	var rows: int = maxi(1, (grid_slot_count() + 1) / 2)
+	behind_len = maxf(BEHIND, GRID_BACK + float(rows - 1) * 4.8 + 10.0)
 	kit = CircuitBuilder.new()
 	kit.rng.seed = scenery_seed
 	build_ground()
@@ -130,9 +133,9 @@ func build_ground() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var end: float = length + run_off
 	var palette: Array = CircuitBuilder.PALETTES[CircuitBuilder.SURF_TARMAC]
-	add_quad(st, -70.0, 70.0, -BEHIND - 50.0, end + 50.0, VISUAL_Y - 0.03, palette[0])
-	add_quad(st, -half_width - 2.0, half_width + 2.0, -BEHIND, end, VISUAL_Y - 0.015, palette[1])
-	add_quad(st, -half_width - 0.3, half_width + 0.3, -BEHIND, end, VISUAL_Y, palette[3])
+	add_quad(st, -70.0, 70.0, -behind_len - 50.0, end + 50.0, VISUAL_Y - 0.03, palette[0])
+	add_quad(st, -half_width - 2.0, half_width + 2.0, -behind_len, end, VISUAL_Y - 0.015, palette[1])
+	add_quad(st, -half_width - 0.3, half_width + 0.3, -behind_len, end, VISUAL_Y, palette[3])
 	add_mesh("Ground", st, kit.ground_material())
 
 func add_quad(st: SurfaceTool, left: float, right: float, near: float, far: float, y: float, colour: Color) -> void:
@@ -148,7 +151,7 @@ func add_quad(st: SurfaceTool, left: float, right: float, near: float, far: floa
 func build_lines(st: SurfaceTool) -> void:
 	var end: float = length + run_off
 	for side in [-1.0, 1.0]:
-		add_flat_box(st, at(side * (half_width - 0.5), (end - BEHIND) * 0.5, VISUAL_Y + 0.006), Vector3(0.25, 0.02, end + BEHIND), WHITE)
+		add_flat_box(st, at(side * (half_width - 0.5), (end - behind_len) * 0.5, VISUAL_Y + 0.006), Vector3(0.25, 0.02, end + behind_len), WHITE)
 	var s: float = 2.0
 	while s < length - 3.0:
 		add_flat_box(st, at(0.0, s + 1.5, VISUAL_Y + 0.006), Vector3(0.2, 0.02, 3.0), WHITE)
@@ -158,7 +161,7 @@ func build_lines(st: SurfaceTool) -> void:
 
 func build_barriers(st: SurfaceTool, body: StaticBody3D) -> void:
 	var end: float = length + run_off
-	var s: float = -BEHIND
+	var s: float = -behind_len
 	var k: int = 0
 	while s < end:
 		var e: float = minf(s + 2.4, end)
@@ -168,12 +171,12 @@ func build_barriers(st: SurfaceTool, body: StaticBody3D) -> void:
 		s = e
 		k += 1
 	for side in [-1.0, 1.0]:
-		add_collider(body, at(side * (half_width + 0.65), (end - BEHIND) * 0.5, 1.0), Vector3(0.6, 2.6, end + BEHIND + 2.0))
+		add_collider(body, at(side * (half_width + 0.65), (end - behind_len) * 0.5, 1.0), Vector3(0.6, 2.6, end + behind_len + 2.0))
 	# Behind the grid
 	var wall: float = half_width * 2.0 + 2.0
-	add_flat_box(st, at(0.0, -BEHIND - 0.3, VISUAL_Y + 0.45), Vector3(wall, 0.9, 0.6), CircuitBuilder.CONCRETE)
-	add_flat_box(st, at(0.0, -BEHIND - 0.3, VISUAL_Y + 0.93), Vector3(wall, 0.08, 0.62), YELLOW)
-	add_collider(body, at(0.0, -BEHIND - 0.3, 1.0), Vector3(wall, 2.6, 0.6 + PAD * 2.0))
+	add_flat_box(st, at(0.0, -behind_len - 0.3, VISUAL_Y + 0.45), Vector3(wall, 0.9, 0.6), CircuitBuilder.CONCRETE)
+	add_flat_box(st, at(0.0, -behind_len - 0.3, VISUAL_Y + 0.93), Vector3(wall, 0.08, 0.62), YELLOW)
+	add_collider(body, at(0.0, -behind_len - 0.3, 1.0), Vector3(wall, 2.6, 0.6 + PAD * 2.0))
 	# Tyre wall: two staggered rows of stacks right across, with a red and white band
 	for row in 2:
 		var x: float = -half_width - 0.4 + row * 0.45
@@ -239,7 +242,7 @@ func build_obstacles(st: SurfaceTool, body: StaticBody3D) -> void:
 
 func build_start_and_finish(st: SurfaceTool) -> void:
 	add_flat_box(st, at(0.0, 0.0, VISUAL_Y + 0.006), Vector3(half_width * 2.0, 0.02, 0.4), WHITE)
-	for k in 2:
+	for k in grid_slot_count():
 		var o: Vector3 = to_local(grid_transform(k).origin) + Vector3(0, VISUAL_Y + 0.008, 0)
 		add_flat_box(st, o + at(0.0, 1.6), Vector3(2.2, 0.02, 0.2), WHITE)
 		for x in [-1.1, 1.1]:
@@ -313,7 +316,7 @@ func build_scenery() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng: RandomNumberGenerator = kit.rng
-	var along: float = -BEHIND - 30.0
+	var along: float = -behind_len - 30.0
 	while along < length + run_off + 30.0:
 		var across: float = -50.0
 		while across < 50.0:
@@ -351,7 +354,7 @@ func make_waypoints() -> void:
 		player_vehicle.waypoints = player_waypoints
 		player_vehicle.set_ai_line(player_waypoints, PackedVector3Array(), false)
 
-func route_from(lane: float) -> PackedVector3Array:
+func route_from(lane: float, start_along: float = -GRID_BACK) -> PackedVector3Array:
 	var rows: Dictionary = {}   # along -> [Vector2(left edge, right edge)]
 	for v in obstacles:
 		if not rows.has(v.y):
@@ -359,10 +362,10 @@ func route_from(lane: float) -> PackedVector3Array:
 		rows[v.y].append(Vector2(v.x - v.z * 0.5, v.x + v.z * 0.5))
 	var alongs: Array = rows.keys()
 	alongs.sort()
-	var keys := plan_obstacle_gaps(rows, alongs, lane)
+	var keys := plan_obstacle_gaps(rows, alongs, lane, start_along)
 	var route := PackedVector3Array()
 	var k: int = 0
-	var s: float = -GRID_BACK + WAYPOINT_GAP
+	var s: float = start_along + WAYPOINT_GAP
 	while s < length + run_off - 4.0:
 		while k < keys.size() - 2 and s > keys[k + 1].x:
 			k += 1
@@ -375,8 +378,8 @@ func route_from(lane: float) -> PackedVector3Array:
 
 # Pick gaps as a sequence. Entering the closest gap at each row can leave a large
 # swerve on the way to the next one.
-func plan_obstacle_gaps(rows: Dictionary, alongs: Array, grid_lane: float) -> Array[Vector2]:
-	var row_positions: Array[float] = [-GRID_BACK]
+func plan_obstacle_gaps(rows: Dictionary, alongs: Array, grid_lane: float, start_along: float = -GRID_BACK) -> Array[Vector2]:
+	var row_positions: Array[float] = [start_along]
 	var lanes: Array[PackedFloat32Array] = [PackedFloat32Array([grid_lane])]
 	for along in alongs:
 		row_positions.append(along)
@@ -408,7 +411,7 @@ func plan_obstacle_gaps(rows: Dictionary, alongs: Array, grid_lane: float) -> Ar
 	for row in range(lanes.size() - 1, 0, -1):
 		chosen[row] = lanes[row][choice]
 		choice = parents[row][choice]
-	var keys: Array[Vector2] = [Vector2(-GRID_BACK, grid_lane)]
+	var keys: Array[Vector2] = [Vector2(start_along, grid_lane)]
 	for row in range(1, lanes.size() - 1):
 		keys.append(Vector2(row_positions[row] - LINE_UP, chosen[row]))
 		keys.append(Vector2(row_positions[row] + LINE_LEAVE, chosen[row]))
@@ -441,10 +444,17 @@ func safe_lanes(spans: Array) -> PackedFloat32Array:
 		candidates.append((widest.x + widest.y) * 0.5)
 	return candidates
 
-# Grid slot k (0 for the AI, on the right; 1 for the player), side by side behind the start line.
+func grid_slot_count() -> int:
+	return maxi(1, 1 + RaceSettings.ai_count) if in_race else 2
+
+# Grid slot k: 2-wide rows behind the start line (side-by-side for 2 cars, staggered rows for larger grids).
 # Facing +z in the transform's own axes means facing down the strip.
 func grid_transform(k: int) -> Transform3D:
-	var spot: Vector3 = to_global(at(GRID_SIDE if k == 0 else -GRID_SIDE, -GRID_BACK))
+	var row: int = k / 2
+	var side: float = GRID_SIDE if k % 2 == 0 else -GRID_SIDE
+	var stagger: float = (1.2 if k % 2 == 1 and grid_slot_count() > 2 else 0.0)
+	var along: float = -GRID_BACK - float(row) * 4.8 - stagger
+	var spot: Vector3 = to_global(at(side, along))
 	return Transform3D(Basis.looking_at(-forward(), Vector3.UP), spot)
 
 func place_cars() -> void:
@@ -470,7 +480,7 @@ func _physics_process(delta: float) -> void:
 			continue
 		var p: Vector3 = to_local(car.sphere.global_position)
 		var along: float = -p.z
-		var outside: bool = absf(p.x) > half_width + 2.5 or p.y < -4.0 or along < -BEHIND - 2.0 or along > length + run_off + 2.0
+		var outside: bool = absf(p.x) > half_width + 2.5 or p.y < -4.0 or along < -behind_len - 2.0 or along > length + run_off + 2.0
 		if outside and car.burn_time <= 0.0:
 			off_track[car] = off_track.get(car, 0.0) + delta
 			if off_track[car] > OFF_TRACK_TIME:

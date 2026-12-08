@@ -29,6 +29,10 @@ var best_time: Label
 var lap_buttons: Dictionary = {}   # lap count -> Button
 var mode_blurb: Label
 var mode_buttons: Dictionary = {}
+var ai_count_label: Label
+var ai_minus_button: Button
+var ai_plus_button: Button
+var ai_preset_buttons: Dictionary = {}
 var arcade_only_blocks: Array[Control] = []
 var arcade_only_buttons: Array[Button] = []
 var arcade_note: Label
@@ -55,8 +59,11 @@ func build_background() -> void:
 	if car.waypoints.is_empty():   # (the GAUNTLET gives the player's car a route of its own)
 		car.waypoints = rival.waypoints
 	car.ai_max_throttle = 0.85
-	car.use_car(RaceSettings.car)
+	car.use_car(RaceSettings.car, RaceSettings.formula_livery)
 	car.ai_aim_error = 0.8
+	if RaceSettings.is_f1_track() or RaceSettings.car == RaceSettings.FORMULA_CAR_INDEX:
+		var rival_livery: int = (RaceSettings.formula_livery + 1) % RaceSettings.FORMULA_LIVERIES.size()
+		rival.use_car(RaceSettings.FORMULA_CAR_INDEX, rival_livery)
 	rival.ai_max_throttle = 0.8
 	for vehicle in [car, rival]:
 		for sound in ["EngineSound", "ScreechSound", "ImpactSound"]:
@@ -238,6 +245,7 @@ func build_ui() -> void:
 	# Car showroom overlay (opened by clicking SELECT CAR)
 	car_select = CarSelect.new()
 	car_select.car_chosen.connect(set_car)
+	car_select.livery_chosen.connect(set_formula_livery)
 	car_select.closed.connect(close_car_select)
 	ui.add_child(car_select)
 
@@ -279,9 +287,55 @@ func build_rules(parent: Node) -> void:
 	mode_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	mode_blurb.custom_minimum_size.x = 404
 	column.add_child(mode_blurb)
-	column.add_child(spacer(10))
+	column.add_child(spacer(8))
 	column.add_child(UIStyle.stripes(404, 3, 2))
-	column.add_child(spacer(10))
+	column.add_child(spacer(8))
+
+	column.add_child(section_label("AI OPPONENTS"))
+	var ai_row := HBoxContainer.new()
+	ai_row.add_theme_constant_override("separation", 6)
+	column.add_child(ai_row)
+
+	ai_minus_button = make_stepper_button("−")
+	ai_minus_button.pressed.connect(func(): set_ai_count(RaceSettings.ai_count - 1))
+	ai_row.add_child(ai_minus_button)
+
+	var ai_readout := PanelContainer.new()
+	ai_readout.custom_minimum_size = Vector2(126, 40)
+	ai_readout.add_theme_stylebox_override("panel", UIStyle.box(Color(1, 1, 1, 0.08), 8, 4, UIStyle.YELLOW, 2))
+	ai_row.add_child(ai_readout)
+	ai_count_label = UIStyle.label("", 16, true, UIStyle.YELLOW)
+	ai_count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ai_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ai_readout.add_child(ai_count_label)
+
+	ai_plus_button = make_stepper_button("+")
+	ai_plus_button.pressed.connect(func(): set_ai_count(RaceSettings.ai_count + 1))
+	ai_row.add_child(ai_plus_button)
+
+	var ai_gap := Control.new()
+	ai_gap.custom_minimum_size.x = 4
+	ai_row.add_child(ai_gap)
+
+	for preset in [0, 1, 5, 11]:
+		var btn := Button.new()
+		btn.text = str(preset)
+		btn.custom_minimum_size = Vector2(39, 40)
+		btn.toggle_mode = true
+		btn.add_theme_font_override("font", UIStyle.display_font())
+		btn.add_theme_font_size_override("font_size", 16)
+		btn.add_theme_stylebox_override("normal", UIStyle.box(Color(1, 1, 1, 0.06), 8, 4, Color(1, 1, 1, 0.18), 2))
+		btn.add_theme_stylebox_override("hover", UIStyle.box(Color(1, 1, 1, 0.14), 8, 4, Color(1, 1, 1, 0.35), 2))
+		btn.add_theme_stylebox_override("pressed", UIStyle.box(UIStyle.YELLOW, 8, 4))
+		btn.add_theme_stylebox_override("focus", UIStyle.box(Color(1, 1, 1, 0.06), 8, 4, Color.WHITE, 3))
+		btn.add_theme_color_override("font_color", Color.WHITE)
+		btn.add_theme_color_override("font_hover_color", Color.WHITE)
+		btn.add_theme_color_override("font_pressed_color", UIStyle.INK)
+		btn.pressed.connect(set_ai_count.bind(preset))
+		ai_row.add_child(btn)
+		ai_preset_buttons[preset] = btn
+	update_ai_controls()
+	column.add_child(spacer(8))
 
 	column.add_child(section_label("FUEL & PIT STOPS"))
 	column.add_child(on_off_row(RaceSettings.fuel, func(on: bool): RaceSettings.fuel = on))
@@ -329,6 +383,37 @@ func build_rules(parent: Node) -> void:
 func _style_disabled_segment(button: Button) -> void:
 	button.add_theme_stylebox_override("disabled", UIStyle.box(Color(1, 1, 1, 0.03), 8, 10, Color(1, 1, 1, 0.08), 2))
 	button.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.25))
+
+func make_stepper_button(glyph: String) -> Button:
+	var btn := Button.new()
+	btn.text = glyph
+	btn.custom_minimum_size = Vector2(42, 40)
+	btn.add_theme_font_override("font", UIStyle.display_font())
+	btn.add_theme_font_size_override("font_size", 22)
+	btn.add_theme_stylebox_override("normal", UIStyle.box(Color(1, 1, 1, 0.08), 8, 4, Color(1, 1, 1, 0.22), 2))
+	btn.add_theme_stylebox_override("hover", UIStyle.box(UIStyle.YELLOW, 8, 4))
+	btn.add_theme_stylebox_override("pressed", UIStyle.box(UIStyle.YELLOW.darkened(0.15), 8, 4))
+	btn.add_theme_stylebox_override("focus", UIStyle.box(Color(1, 1, 1, 0.08), 8, 4, Color.WHITE, 3))
+	btn.add_theme_stylebox_override("disabled", UIStyle.box(Color(1, 1, 1, 0.03), 8, 4, Color(1, 1, 1, 0.08), 2))
+	btn.add_theme_color_override("font_color", Color.WHITE)
+	btn.add_theme_color_override("font_hover_color", UIStyle.INK)
+	btn.add_theme_color_override("font_pressed_color", UIStyle.INK)
+	btn.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.25))
+	return btn
+
+func set_ai_count(count: int) -> void:
+	RaceSettings.ai_count = clampi(count, RaceSettings.MIN_AI, RaceSettings.MAX_AI)
+	update_ai_controls()
+
+func update_ai_controls() -> void:
+	if ai_count_label == null:
+		return
+	var n: int = RaceSettings.ai_count
+	ai_count_label.text = "SOLO (0 AI)" if n == 0 else "%d AI · %d CARS" % [n, n + 1]
+	ai_minus_button.disabled = n <= RaceSettings.MIN_AI
+	ai_plus_button.disabled = n >= RaceSettings.MAX_AI
+	for preset in ai_preset_buttons:
+		(ai_preset_buttons[preset] as Button).set_pressed_no_signal(n == preset)
 
 func set_mode(new_mode: RaceSettings.Mode) -> void:
 	RaceSettings.mode = new_mode
@@ -468,7 +553,7 @@ func update_track_button() -> void:
 	var info: Dictionary = RaceSettings.TRACKS[RaceSettings.track]
 	var prev: Dictionary = TrackCatalog.preview_for(info)
 	track_name_label.text = info["name"]
-	var suffix := " · BRIDGE" if prev.get("has_bridges", false) else ""
+	var suffix := " · F1 GP" if bool(info.get("f1", false)) else (" · BRIDGE" if prev.get("has_bridges", false) else "")
 	track_theme_label.text = "%s · %d M%s" % [str(prev.get("theme", "CIRCUIT")), int(prev.get("length_m", 0)), suffix]
 	select_track_button.tooltip_text = "%s\n%s" % [track_name_label.text, track_theme_label.text]
 	var accent: Color = prev.get("accent", UIStyle.YELLOW)
@@ -485,7 +570,18 @@ func blurb_for(index: int) -> String:
 
 func set_car(index: int) -> void:
 	RaceSettings.car = index
-	(world.get_node("Vehicle") as Vehicle).use_car(index)
+	if world != null:
+		var car := world.get_node_or_null("Vehicle") as Vehicle
+		if car != null:
+			car.use_car(index, RaceSettings.formula_livery)
+	update_car_button()
+
+func set_formula_livery(livery_index: int) -> void:
+	RaceSettings.formula_livery = posmod(livery_index, RaceSettings.FORMULA_LIVERIES.size())
+	if world != null and RaceSettings.car == RaceSettings.FORMULA_CAR_INDEX:
+		var car := world.get_node_or_null("Vehicle") as Vehicle
+		if car != null:
+			car.set_formula_livery(RaceSettings.formula_livery)
 	update_car_button()
 
 func open_car_select() -> void:
@@ -557,9 +653,14 @@ func update_car_button() -> void:
 		return
 	var info: Dictionary = RaceSettings.CARS[RaceSettings.car]
 	car_name_label.text = info["name"]
-	car_sub_label.text = info.get("subtitle", "")
-	var paint: Color = info.get("color", UIStyle.YELLOW)
-	car_swatch.add_theme_stylebox_override("panel", UIStyle.box(paint, 5, 0, Color(1, 1, 1, 0.35), 1))
+	if RaceSettings.car == RaceSettings.FORMULA_CAR_INDEX:
+		var livery: Dictionary = RaceSettings.formula_livery_info()
+		car_sub_label.text = "F1 Livery · %s" % livery["name"]
+		car_swatch.add_theme_stylebox_override("panel", UIStyle.box(livery["primary"], 5, 0, livery["accent"], 2))
+	else:
+		car_sub_label.text = info.get("subtitle", "")
+		var paint: Color = info.get("color", UIStyle.YELLOW)
+		car_swatch.add_theme_stylebox_override("panel", UIStyle.box(paint, 5, 0, Color(1, 1, 1, 0.35), 1))
 
 # A track with a fixed lap count (the GAUNTLET) shows only that count and greys out the rest. The
 # player's own choice is kept for the other tracks.

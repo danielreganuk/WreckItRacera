@@ -30,6 +30,8 @@ const THEME_MODES := {
 	"candy": 6,
 	"glacier": 7,
 	"jungle": 8,
+	"monza": 9,
+	"brazil": 9,
 }
 
 static func theme_mode_for(theme_id: String) -> int:
@@ -288,6 +290,13 @@ void fragment() {
 				rough = 0.46;
 				col = mix(col, line_color, edge_line * 0.75);
 				col = mix(col, accent_color, center_dash * 0.65);
+			} else if (theme_mode == 9) {
+				// F1 GRAND PRIX: smooth FIA Grade 1 racing asphalt, rubbered groove & crisp solid white track limits
+				float race_groove = exp(-pow((u_lat - 0.34) / 0.22, 2.0));
+				col *= (1.0 - race_groove * 0.14);
+				rough = mix(0.76, 0.44, race_groove * 0.65);
+				float gp_edge = smoothstep(0.038, 0.012, abs(u_lat - 0.90));
+				col = mix(col, vec3(0.95, 0.96, 0.98), gp_edge * 0.95 * line_wear);
 			} else {
 				// Classic / Volcano / Glacier / Egypt / Jungle tarmac
 				col = mix(col, line_color, edge_line * 0.72 * line_wear);
@@ -442,6 +451,13 @@ void fragment() {
 		col *= (0.76 + canopy * 0.32) * (0.90 + moss * 0.22);
 		bump_h = moss * 0.85 + fine * 0.4;
 		rough = 0.88 - smoothstep(0.65, 0.85, mid) * 0.35;
+	} else if (theme_mode == 9) {
+		// F1 GRAND PRIX: manicured circuit lawn with subtle mowed turf bands
+		float mow = smoothstep(-0.15, 0.15, sin((wp.x + wp.y * 0.35) * 0.45));
+		float tuft = vnoise(wp * 6.0) * 0.6 + micro * 0.4;
+		col *= (0.86 + mow * 0.11 + (macro - 0.5) * 0.12 + (tuft - 0.5) * 0.10);
+		bump_h = mid * 0.35 + tuft * 0.55;
+		rough = 0.88;
 	} else {
 		// CLASSIC / WILDLANDS / TIMBERLINE / CUSTOM / GAUNTLET: textured grass, clover & terrain grain
 		float tuft = vnoise(wp * 4.8) * 0.6 + micro * 0.4;
@@ -609,6 +625,14 @@ void fragment() {
 		col = mix(col, vec3(0.14, 0.34, 0.14), moss * 0.25 * (1.0 - step(0.45, v_vcol.g)));
 		bump_h = (1.0 - mortar) * 0.75 + fine * 0.4;
 		rough = 0.88;
+	} else if (theme_mode == 9) {
+		// F1 GRAND PRIX: sleek motorsport concrete, painted Tecpro barriers & paddock glass/steel
+		vec2 panel = abs(fract(tuv * 0.42) - 0.5);
+		float seam = smoothstep(0.47, 0.495, max(panel.x, panel.y));
+		col *= (0.93 + (macro - 0.5) * 0.10 + (fine - 0.5) * 0.08 - seam * 0.14);
+		bump_h = (1.0 - seam) * 0.35 + micro * 0.2;
+		rough = 0.64;
+		metal = 0.08;
 	} else {
 		// Classic / Wildlands / Timberline / Custom / Gauntlet: architectural concrete/wood grain
 		float grain = vnoise(vec2(tuv.x * 1.8, tuv.y * 5.2));

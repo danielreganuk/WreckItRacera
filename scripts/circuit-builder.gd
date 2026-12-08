@@ -535,8 +535,15 @@ func build_widths() -> void:
 	pit_entry_index = index_of(pit_entry)
 	pit_exit_index = index_of(pit_exit)
 	decision_index = loop_index(pit_entry_index - 14)
-	for k in 2:
-		box_indices.append(loop_index(finish_index + int(FIRST_BOX + BOX_GAP * k)))
+	var desired_boxes: int = clampi(1 + RaceSettings.ai_count, 2, 6)
+	var box_step: float = BOX_GAP if desired_boxes <= 2 else 8.2
+	var finish_along: int = pit_along(finish_index)
+	var max_along: int = pit_span() - int(PIT_TAPER) - 3
+	for k in desired_boxes:
+		var offset_from_finish: int = int(FIRST_BOX + box_step * k)
+		if k >= 2 and finish_along + offset_from_finish > max_along:
+			break
+		box_indices.append(loop_index(finish_index + offset_from_finish))
 	for i in count:
 		var extra: float = pit_extra(i)
 		if pit_side < 0.0:
@@ -977,9 +984,18 @@ func add_barrier(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3, i:
 		if not barrier_style.is_empty():
 			var c_a: Color = barrier_style.get("primary", KERB_RED)
 			var c_b: Color = barrier_style.get("secondary", KERB_WHITE)
+			var palette_cols: Array = barrier_style.get("colors", [])
 			var post_col: Color = barrier_style.get("post", Color(0.25, 0.27, 0.32))
 			var kind_style: String = str(barrier_style.get("kind", "blocks"))
 			match kind_style:
+				"f1_kerb":
+					var block_col: Color = palette_cols[k % palette_cols.size()] if not palette_cols.is_empty() else (c_a if k % 2 == 0 else c_b)
+					var next_col: Color = palette_cols[(k + 1) % palette_cols.size()] if not palette_cols.is_empty() else (c_b if k % 2 == 0 else c_a)
+					# Low FIA Tecpro / concrete safety wall + painted stripe + periodic catch-fence posts
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.36, 0)), Vector3(0.56, 0.72, span.length() + 0.02), block_col)
+					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.78, 0)), Vector3(0.58, 0.12, span.length() + 0.02), next_col)
+					if k % 3 == 0:
+						add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 1.35, 0)), Vector3(0.08, 1.3, 0.08), post_col)
 				"rails":
 					add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.55, 0)), Vector3(0.22, 1.15, 0.22), post_col)
 					add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + 0.42, 0)), Vector3(0.18, 0.22, span.length() + 0.08), c_a)
@@ -1199,7 +1215,7 @@ func build_start() -> void:
 			var c: Vector3 = left_post.lerp(right_post, (k + 0.5) / squares) + Vector3(0, VISUAL_Y + 5.3 + row * 0.3, 0)
 			add_box(st, Transform3D(basis, c), Vector3(beam_length / squares, 0.3, 0.52), INK if (k + row) % 2 == 0 else KERB_WHITE)
 	# Grid slots: white brackets on the road
-	for k in 2:
+	for k in grid_slot_count():
 		var slot: Transform3D = grid_transform(k)
 		var b: Basis = slot.basis
 		var o: Vector3 = slot.origin + Vector3(0, VISUAL_Y + 0.008, 0)
@@ -1214,10 +1230,16 @@ func build_start() -> void:
 		label.transform = Transform3D(Basis.looking_at(look, Vector3.UP), beam_centre - Vector3(0, 0.05, 0) - look * 0.27)
 		add_child(label)
 
-# Grid slot k: 0 is pole; the next is GRID_GAP behind, on the other side of the road. Facing +z in
+func grid_slot_count() -> int:
+	return maxi(1, 1 + RaceSettings.ai_count)
+
+func grid_gap() -> float:
+	return 4.5 if RaceSettings.ai_count > 1 else GRID_GAP
+
+# Grid slot k: 0 is pole; the next is grid_gap() behind, on the other side of the road. Facing +z in
 # the transform's own axes means facing down the track.
 func grid_transform(k: int) -> Transform3D:
-	var i: int = loop_index(pole_index - int(GRID_GAP * k))
+	var i: int = loop_index(pole_index - int(round(grid_gap() * k)))
 	var side: float = GRID_SIDE if k % 2 == 0 else -GRID_SIDE
 	return Transform3D(Basis.looking_at(-tangents[i], Vector3.UP), path[i] + rights[i] * side)
 
@@ -1238,14 +1260,21 @@ func build_pit() -> void:
 		var basis := Basis.looking_at(tangents[i], Vector3.UP)
 		add_box(st, Transform3D(basis, pit_point(i, PIT_LANE_WIDTH * 0.5) + Vector3(0, VISUAL_Y + 0.006, 0)), Vector3(PIT_LANE_WIDTH, 0.02, 0.3), KERB_WHITE)
 
-	var team_colours: Array[Color] = [YELLOW, Color(0.45, 0.68, 1.0)]
+	var team_colours: Array[Color] = [
+		YELLOW,
+		Color(0.45, 0.68, 1.0),
+		Color(0.92, 0.22, 0.20),
+		Color(0.18, 0.84, 0.68),
+		Color(1.0, 0.50, 0.08),
+		Color(0.72, 0.42, 0.96),
+	]
 	if player_vehicle != null and ai_vehicle != null:
-		team_colours = [YELLOW, ai_vehicle.paint_color.lerp(Color(0.2, 0.45, 1.0), 0.4)]
+		team_colours[1] = ai_vehicle.paint_color.lerp(Color(0.2, 0.45, 1.0), 0.4)
 	for k in box_indices.size():
 		var box: Transform3D = box_transform(k)
 		var b: Basis = box.basis
 		var o: Vector3 = box.origin + Vector3(0, VISUAL_Y + 0.007, 0)
-		var colour: Color = team_colours[k]
+		var colour: Color = team_colours[k % team_colours.size()]
 		add_box(st, Transform3D(b, o), Vector3(3.2, 0.015, 5.6), colour.darkened(0.55))
 		for x in [-1.6, 1.6]:
 			add_box(st, Transform3D(b, o + b.x * x), Vector3(0.14, 0.025, 5.6), colour)

@@ -104,6 +104,30 @@ func ground_material() -> Material:
 # Per-cell themed procedural scenery (replaces generic pines/rocks from base CircuitBuilder)
 func place_theme_scenery(st: SurfaceTool, ground: Vector3, i: int, clear: float, max_height: float, roll: float) -> bool:
 	match theme_id:
+		"monza":
+			if roll < 0.24 and clear > 5.0 and max_height > 4.8:
+				add_round_tree(st, ground, rng.randf_range(0.95, 1.45))
+			elif roll < 0.34 and clear > 6.0 and max_height > 5.2:
+				add_pine(st, ground, rng.randf_range(0.85, 1.3), false)
+			elif roll < 0.39 and clear < 6.0 and curvy(i):
+				add_tyre_stack(st, ground)
+			elif roll < 0.43 and clear > 3.5 and max_height > 4.2:
+				add_f1_flag(st, ground, [Color(0.0, 0.56, 0.28), Color(0.95, 0.95, 0.94), Color(0.86, 0.13, 0.10)])
+			elif roll < 0.46 and clear > 4.5 and clear < 11.0 and max_height > 3.0:
+				add_f1_marshal_post(st, ground, Color(0.86, 0.13, 0.10))
+			return true
+		"brazil":
+			if roll < 0.18 and clear > 5.0 and max_height > 5.0:
+				add_palm_tree(st, ground, rng.randf_range(0.9, 1.35))
+			elif roll < 0.31 and clear > 5.5 and max_height > 4.8:
+				add_round_tree(st, ground, rng.randf_range(0.9, 1.35))
+			elif roll < 0.36 and clear < 6.0 and curvy(i):
+				add_tyre_stack(st, ground)
+			elif roll < 0.41 and clear > 3.5 and max_height > 4.2:
+				add_f1_flag(st, ground, [Color(0.0, 0.60, 0.25), Color(1.0, 0.82, 0.08), Color(0.05, 0.28, 0.72)])
+			elif roll < 0.44 and clear > 4.5 and clear < 11.0 and max_height > 3.0:
+				add_f1_marshal_post(st, ground, Color(0.0, 0.60, 0.25))
+			return true
 		"space":
 			if roll < 0.055 and max_height > 4.0:
 				add_space_tower(st, ground, rng.randf_range(0.85, 1.3))
@@ -196,6 +220,10 @@ func build_theme_extras() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	match theme_id:
+		"monza":
+			build_monza_landmarks(st)
+		"brazil":
+			build_brazil_landmarks(st)
 		"space":
 			build_space_landmarks(st)
 		"tesco":
@@ -938,3 +966,182 @@ func add_tiki_totem(st: SurfaceTool, at: Vector3) -> void:
 	add_cone(st, at, 0.58, 0.52, 4.2, 8, Color(0.42, 0.26, 0.16))
 	add_box(st, Transform3D(Basis(), at + Vector3(0, 3.2, 0)), Vector3(1.3, 0.4, 0.5), Color(0.52, 0.34, 0.20))
 	add_glow_box(Transform3D(Basis(), at + Vector3(0, 4.45, 0)), Vector3(0.5, 0.5, 0.5), Color(1.0, 0.52, 0.10))
+
+# ==============================================================================
+# 9. MONZA GP — AUTODROMO NAZIONALE MONZA (ITALIAN F1 GP)
+# ==============================================================================
+func build_monza_landmarks(st: SurfaceTool) -> void:
+	var tricolore: Array[Color] = [Color(0.0, 0.56, 0.28), Color(0.95, 0.95, 0.94), Color(0.86, 0.13, 0.10)]
+	var tifosi: Array[Color] = [Color(0.88, 0.08, 0.08), Color(0.92, 0.16, 0.10), Color(0.96, 0.96, 0.96), Color(0.0, 0.56, 0.28), Color(1.0, 0.82, 0.10)]
+
+	# Iconic overhead F1 sponsor / corner gantries
+	add_f1_gantry(st, 0.21, "VARIANTE DEL RETTIFILO", tricolore, Color(0.86, 0.13, 0.10))
+	add_f1_gantry(st, 0.35, "DRS ZONE · CURVA GRANDE", tricolore, Color(0.0, 0.56, 0.28))
+	add_f1_gantry(st, 0.48, "CURVE DI LESMO", tricolore, Color(0.86, 0.13, 0.10))
+	add_f1_gantry(st, 0.63, "VARIANTE ASCARI", tricolore, Color(0.0, 0.56, 0.28))
+	add_f1_gantry(st, 0.86, "DRS ZONE · PARABOLICA", tricolore, Color(0.86, 0.13, 0.10))
+
+	# FIA Race Control Tower & Monza Paddock Club behind the pit lane
+	var tower_pos: Vector3 = path[finish_index] + rights[finish_index] * pit_side * (base_w[finish_index] + GARAGE_SETBACK + 10.5)
+	add_f1_control_tower(st, Vector3(tower_pos.x, VISUAL_Y, tower_pos.z), Color(0.86, 0.13, 0.10), "MONZA F1")
+
+	# Tifosi grandstands at Variante del Rettifilo & Curva Parabolica
+	add_f1_grandstand(st, 0.23, -1.0, 26, Color(0.76, 0.10, 0.10), tifosi)
+	add_f1_grandstand(st, 0.91, -1.0, 30, Color(0.14, 0.16, 0.22), tifosi)
+
+	# Historic Monza high-speed banking concrete tribute outside the south straight
+	var bank_origin := Vector3(-30.0, VISUAL_Y, 68.0)
+	var bank_basis := Basis(Vector3.UP, 0.32) * Basis(Vector3.FORWARD, 0.42)
+	add_box(st, Transform3D(bank_basis, bank_origin + Vector3(0, 3.0, 0)), Vector3(11.0, 0.8, 42.0), Color(0.68, 0.68, 0.66))
+	add_box(st, Transform3D(bank_basis, bank_origin + Vector3(-4.8, 5.2, 0)), Vector3(0.8, 1.4, 42.0), Color(0.86, 0.13, 0.10))
+	for k in range(-18, 20, 6):
+		var p: Vector3 = bank_origin + Basis(Vector3.UP, 0.32) * Vector3(-4.0, 0.0, float(k))
+		add_box(st, Transform3D(Basis(Vector3.UP, 0.32), p + Vector3(0, 2.3, 0)), Vector3(0.9, 4.6, 0.9), Color(0.56, 0.56, 0.54))
+
+# ==============================================================================
+# 10. BRAZIL GP — AUTÓDROMO JOSÉ CARLOS PACE (INTERLAGOS)
+# ==============================================================================
+func build_brazil_landmarks(st: SurfaceTool) -> void:
+	var brazil_cols: Array[Color] = [Color(0.0, 0.60, 0.25), Color(1.0, 0.82, 0.08), Color(0.05, 0.28, 0.72)]
+	var torcida: Array[Color] = [Color(1.0, 0.84, 0.06), Color(0.0, 0.62, 0.26), Color(0.08, 0.34, 0.82), Color(0.96, 0.96, 0.96), Color(1.0, 0.78, 0.14)]
+
+	# Iconic Interlagos overhead gantries
+	add_f1_gantry(st, 0.17, "SENNA S", brazil_cols, Color(1.0, 0.82, 0.08))
+	add_f1_gantry(st, 0.31, "DRS ZONE · RETA OPOSTA", brazil_cols, Color(0.0, 0.60, 0.25))
+	add_f1_gantry(st, 0.43, "DESCIDA DO LAGO", brazil_cols, Color(1.0, 0.82, 0.08))
+	add_f1_gantry(st, 0.58, "FERRADURA · LARANJINHA", brazil_cols, Color(0.05, 0.28, 0.72))
+	add_f1_gantry(st, 0.93, "JUNÇÃO · SUBIDA DOS BOXES", brazil_cols, Color(0.0, 0.60, 0.25))
+
+	# Interlagos Race Control Tower & Paddock
+	var tower_pos: Vector3 = path[finish_index] + rights[finish_index] * pit_side * (base_w[finish_index] + GARAGE_SETBACK + 10.5)
+	add_f1_control_tower(st, Vector3(tower_pos.x, VISUAL_Y, tower_pos.z), Color(0.0, 0.60, 0.25), "INTERLAGOS")
+
+	# Vibrant Brazilian grandstands overlooking the Senna S and Junção
+	add_f1_grandstand(st, 0.18, 1.0, 26, Color(0.0, 0.50, 0.24), torcida)
+	add_f1_grandstand(st, 0.92, 1.0, 28, Color(0.06, 0.24, 0.62), torcida)
+
+	# Twin Reservoirs ("Interlagos" = Between the Lakes) framing the outer horizon
+	var lake_mat := StandardMaterial3D.new()
+	lake_mat.albedo_color = Color(0.12, 0.44, 0.76, 0.92)
+	lake_mat.roughness = 0.08
+	lake_mat.metallic_specular = 0.85
+	var lake_st := SurfaceTool.new()
+	lake_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for lake in [
+		{"pos": Vector3(-56.0, VISUAL_Y + 0.02, 24.0), "size": Vector3(44.0, 0.08, 92.0)},
+		{"pos": Vector3(212.0, VISUAL_Y + 0.02, 22.0), "size": Vector3(52.0, 0.08, 118.0)},
+	]:
+		add_box(lake_st, Transform3D(Basis(), lake["pos"]), lake["size"], Color(0.14, 0.48, 0.80))
+	lake_st.generate_normals()
+	add_mesh("InterlagosLakes", lake_st, lake_mat)
+
+	# Distant São Paulo skyline high-rise apartment towers overlooking the circuit hills
+	var tower_rng := RandomNumberGenerator.new()
+	tower_rng.seed = 1991
+	var facades := [Color(0.86, 0.84, 0.78), Color(0.76, 0.80, 0.84), Color(0.90, 0.82, 0.72), Color(0.70, 0.75, 0.82)]
+	for k in 24:
+		var ang: float = -0.35 + float(k) * 0.145
+		var dist: float = 115.0 + tower_rng.randf_range(8.0, 34.0)
+		var pos := Vector3(84.0 + cos(ang) * dist, VISUAL_Y, 10.0 + sin(ang) * dist)
+		if min_clearance_2d(pos, 2) < 18.0:
+			continue
+		var h: float = tower_rng.randf_range(14.0, 32.0)
+		var w: float = tower_rng.randf_range(6.0, 10.5)
+		var d: float = tower_rng.randf_range(6.0, 10.5)
+		var col: Color = facades[k % facades.size()]
+		add_box(st, Transform3D(Basis(), pos + Vector3(0, h * 0.5, 0)), Vector3(w, h, d), col)
+		add_box(st, Transform3D(Basis(), pos + Vector3(0, h + 0.45, 0)), Vector3(w * 0.72, 0.9, d * 0.72), col.darkened(0.18))
+
+# Shared F1 circuit architectural helpers
+func add_f1_gantry(st: SurfaceTool, t_pos: float, label_text: String, stripe_colors: Array[Color], accent: Color) -> void:
+	var i: int = index_at_t(t_pos)
+	var forward: Vector3 = tangents[i]
+	var right: Vector3 = rights[i]
+	var basis := Basis.looking_at(forward, Vector3.UP)
+	var lp: Vector3 = path[i] - right * (left_w[i] + 1.4)
+	var rp: Vector3 = path[i] + right * (right_w[i] + 1.4)
+	var h: float = 5.4
+	for post in [lp, rp]:
+		add_box(st, Transform3D(basis, post + Vector3(0, VISUAL_Y + h * 0.5, 0)), Vector3(0.55, h, 0.55), Color(0.84, 0.86, 0.90))
+		add_box(st, Transform3D(basis, post + Vector3(0, VISUAL_Y + 0.65, 0)), Vector3(0.85, 1.3, 0.85), accent)
+	var mid: Vector3 = (lp + rp) * 0.5 + Vector3(0, VISUAL_Y + h, 0)
+	var span_w: float = lp.distance_to(rp) + 0.9
+	add_box(st, Transform3D(basis, mid), Vector3(span_w, 1.25, 0.62), Color(0.08, 0.09, 0.13))
+	# Tricolor / national racing top ribbon
+	var segs: int = stripe_colors.size()
+	if segs > 0:
+		var seg_w: float = span_w / float(segs)
+		for s in segs:
+			var frac: float = (float(s) + 0.5) / float(segs)
+			var c: Vector3 = lp.lerp(rp, frac) + Vector3(0, VISUAL_Y + h + 0.74, 0)
+			add_box(st, Transform3D(basis, c), Vector3(seg_w + 0.05, 0.24, 0.66), stripe_colors[s])
+	add_glow_box(Transform3D(basis, mid - Vector3(0, 0.68, 0)), Vector3(span_w - 0.6, 0.14, 0.66), accent)
+	for facing in [-1.0, 1.0]:
+		var lbl := make_label(label_text, 74, 0.009, Color.WHITE)
+		var look: Vector3 = -forward * facing
+		lbl.transform = Transform3D(Basis.looking_at(look, Vector3.UP), mid - look * 0.34)
+		add_child(lbl)
+
+func add_f1_control_tower(st: SurfaceTool, at: Vector3, accent: Color, title_text: String) -> void:
+	if min_clearance_2d(at, 2) < 9.0:
+		return
+	var b := Basis()
+	# Sleek white concrete base & glass race-control deck
+	add_box(st, Transform3D(b, at + Vector3(0, 4.0, 0)), Vector3(6.4, 8.0, 6.4), Color(0.92, 0.93, 0.95))
+	add_box(st, Transform3D(b, at + Vector3(0, 8.8, 0)), Vector3(8.2, 2.2, 8.2), Color(0.14, 0.20, 0.30))
+	add_box(st, Transform3D(b, at + Vector3(0, 10.25, 0)), Vector3(8.8, 0.7, 8.8), Color(0.94, 0.95, 0.97))
+	add_box(st, Transform3D(b, at + Vector3(0, 7.55, 0)), Vector3(8.4, 0.36, 8.4), accent)
+	add_glow_box(Transform3D(b, at + Vector3(0, 10.72, 0)), Vector3(7.6, 0.22, 7.6), accent)
+	# Communications mast & radar dish on roof
+	add_cone(st, at + Vector3(0, 10.6, 0), 0.18, 0.06, 4.6, 6, Color(0.75, 0.78, 0.82))
+	add_glow_box(Transform3D(b, at + Vector3(0, 15.2, 0)), Vector3(0.45, 0.45, 0.45), Color(1.0, 0.18, 0.12))
+	var lbl := make_label(title_text, 84, 0.011, accent)
+	lbl.transform = Transform3D(Basis.looking_at(Vector3(-1, 0, 0), Vector3.UP), at + Vector3(-4.5, 10.25, 0))
+	add_child(lbl)
+
+func add_f1_grandstand(st: SurfaceTool, t_pos: float, side: float, length_m: int, roof_col: Color, fan_cols: Array[Color]) -> void:
+	var centre_i: int = index_at_t(t_pos)
+	var half: int = length_m / 2
+	var s: int = -half
+	while s < half:
+		var i: int = loop_index(centre_i + s)
+		var j: int = loop_index(centre_i + s + 2)
+		var out: Vector3 = rights[i] * side
+		var a: Vector3 = path[i] + out * (half_width(i, side) + 4.4)
+		var b: Vector3 = path[j] + out * (half_width(j, side) + 4.4)
+		var mid_test: Vector3 = (a + b) * 0.5 + out * 3.5
+		if min_clearance_2d(mid_test, 2) < 4.0:
+			s += 2
+			continue
+		var along: Vector3 = b - a
+		if along.length() < 0.2:
+			s += 2
+			continue
+		var basis := Basis.looking_at(along.normalized(), Vector3.UP)
+		for step in 5:
+			var c: Vector3 = (a + b) * 0.5 + out * (step * 1.05 + 0.55) + Vector3(0, VISUAL_Y + step * 0.55 + 0.3, 0)
+			add_box(st, Transform3D(basis, c), Vector3(1.05, 0.58, along.length() + 0.04), Color(0.56, 0.58, 0.63) if step % 2 == 0 else Color(0.62, 0.64, 0.69))
+			for f in 3:
+				if rng.randf() < 0.78:
+					var fan: Vector3 = c + basis.z * (f - 1) * 0.62 + Vector3(0, 0.44, 0) - out * 0.1
+					add_box(st, Transform3D(basis, fan), Vector3(0.36, 0.42, 0.36), fan_cols[rng.randi() % fan_cols.size()])
+		var back: Vector3 = (a + b) * 0.5 + out * 5.8
+		if (s + half) % 8 == 0:
+			add_box(st, Transform3D(basis, back + Vector3(0, VISUAL_Y + 2.4, 0)), Vector3(0.24, 4.8, 0.24), Color(0.28, 0.30, 0.36))
+		add_box(st, Transform3D(basis, back - out * 2.2 + Vector3(0, VISUAL_Y + 4.9, 0)), Vector3(5.6, 0.22, along.length() + 0.04), roof_col)
+		s += 2
+
+func add_f1_flag(st: SurfaceTool, at: Vector3, cols: Array[Color]) -> void:
+	add_cone(st, at, 0.07, 0.05, 4.8, 6, Color(0.82, 0.84, 0.88))
+	var yaw: float = rng.randf() * TAU
+	var b := Basis(Vector3.UP, yaw)
+	var n: int = maxi(cols.size(), 1)
+	var stripe_w: float = 1.6 / float(n)
+	for k in n:
+		var pos: Vector3 = at + Vector3(0, 4.2, 0) + b.x * (0.2 + (float(k) + 0.5) * stripe_w)
+		add_box(st, Transform3D(b, pos), Vector3(stripe_w + 0.02, 0.92, 0.06), cols[k])
+
+func add_f1_marshal_post(st: SurfaceTool, at: Vector3, accent: Color) -> void:
+	var b := Basis(Vector3.UP, rng.randf() * TAU)
+	add_box(st, Transform3D(b, at + Vector3(0, 1.05, 0)), Vector3(1.8, 2.1, 1.5), Color(0.90, 0.91, 0.93))
+	add_box(st, Transform3D(b, at + Vector3(0, 2.22, 0)), Vector3(2.2, 0.22, 1.9), accent)
