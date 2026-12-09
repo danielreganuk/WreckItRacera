@@ -491,27 +491,41 @@ func build_right_panel(parent: Node) -> void:
 	quality_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	quality_hint_label.custom_minimum_size.x = 382
 	graphics_tab_box.add_child(quality_hint_label)
-	graphics_tab_box.add_child(spacer(14))
+	graphics_tab_box.add_child(spacer(10))
+
+	graphics_tab_box.add_child(section_label("RENDER SCALE  (UPSCALING / SSAA)"))
+	var rs_row := segment_row()
+	rs_row.add_theme_constant_override("separation", 6)
+	graphics_tab_box.add_child(rs_row)
+	var rs_group := ButtonGroup.new()
+	var cur_rs_idx: int = GraphicsSettings.render_scale_index()
+	for i in GraphicsSettings.RENDER_SCALE_NAMES.size():
+		var btn := segment_button(GraphicsSettings.RENDER_SCALE_NAMES[i], 91, rs_group)
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.button_pressed = cur_rs_idx == i
+		btn.pressed.connect(_on_render_scale_selected.bind(i))
+		rs_row.add_child(btn)
+	graphics_tab_box.add_child(spacer(10))
 
 	graphics_tab_box.add_child(section_label("FPS COUNTER OVERLAY"))
 	graphics_tab_box.add_child(on_off_row(GraphicsSettings.show_fps, func(on: bool):
 		GraphicsSettings.set_show_fps(on)))
-	graphics_tab_box.add_child(spacer(12))
+	graphics_tab_box.add_child(spacer(9))
 
 	graphics_tab_box.add_child(section_label("HIGH-SPEED LINES EFFECT"))
 	graphics_tab_box.add_child(on_off_row(GraphicsSettings.speed_lines, func(on: bool):
 		GraphicsSettings.set_speed_lines(on)))
-	graphics_tab_box.add_child(spacer(12))
+	graphics_tab_box.add_child(spacer(9))
 
 	graphics_tab_box.add_child(section_label("CAMERA IMPACT SHAKE"))
 	graphics_tab_box.add_child(on_off_row(GraphicsSettings.camera_shake, func(on: bool):
 		GraphicsSettings.set_camera_shake(on)))
-	graphics_tab_box.add_child(spacer(14))
+	graphics_tab_box.add_child(spacer(10))
 
 	var info_box := PanelContainer.new()
-	info_box.add_theme_stylebox_override("panel", UIStyle.box(Color(1, 1, 1, 0.04), 8, 10, Color(1, 1, 1, 0.10), 1))
+	info_box.add_theme_stylebox_override("panel", UIStyle.box(Color(1, 1, 1, 0.04), 8, 9, Color(1, 1, 1, 0.10), 1))
 	graphics_tab_box.add_child(info_box)
-	var info_lbl := UIStyle.label("Procedural PBR shaders, AgX tonemapping, dynamic skies, PSSM shadows & indexed geometry are active across all tracks.", 11, false, UIStyle.MUTED)
+	var info_lbl := UIStyle.label("Volumetric skies, SSR reflections, 4K shadows, FSR2/SSAA scaling, biome weather & PBR shaders are active.", 11, false, UIStyle.MUTED)
 	info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_lbl.custom_minimum_size.x = 360
 	info_box.add_child(info_lbl)
@@ -530,6 +544,11 @@ func _on_quality_selected(index: int) -> void:
 	if quality_hint_label != null:
 		quality_hint_label.text = GraphicsSettings.QUALITY_HINTS[index]
 	_apply_graphics_to_background()
+
+func _on_render_scale_selected(index: int) -> void:
+	if index >= 0 and index < GraphicsSettings.RENDER_SCALES.size():
+		GraphicsSettings.set_render_scale(GraphicsSettings.RENDER_SCALES[index])
+		_apply_graphics_to_background()
 
 func _style_disabled_segment(button: Button) -> void:
 	button.add_theme_stylebox_override("disabled", UIStyle.box(Color(1, 1, 1, 0.03), 8, 8, Color(1, 1, 1, 0.08), 1))
