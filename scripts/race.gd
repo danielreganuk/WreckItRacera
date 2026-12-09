@@ -67,10 +67,13 @@ var sprint: StripBuilder = null  # set on a straight, one-lap track
 var events: RaceEvents
 var pit_stop: PitStop
 var wrong_way_for: float = 0.0   # how long the player has been facing back down the track
+var _cached_vehicles: Array[Vehicle] = []
 
 func _ready() -> void:
 	sprint = get_tree().get_first_node_in_group("sprint_track") as StripBuilder
 	var circuit := get_node_or_null("Track") as CircuitBuilder
+	if not (circuit is ThemedCircuit):
+		GraphicsSettings.apply_to_scene(self)
 	lap_limit = 1 if sprint != null else RaceSettings.laps
 
 	# Capture track waypoints, driving line, and default scene slots before adjusting the AI grid
@@ -84,6 +87,7 @@ func _ready() -> void:
 
 	player.use_car(RaceSettings.car, RaceSettings.formula_livery)
 	setup_ai_grid(circuit, base_centres, base_fast_line, slot0_pos, slot0_yaw, slot1_pos, slot1_yaw)
+	_refresh_vehicle_cache()
 
 	hud = preload("res://scripts/race-hud.gd").new()
 	add_child(hud)
@@ -305,12 +309,16 @@ func setup_fuel() -> void:
 				if car == player:
 					hud.show_toast("+FUEL", "", Color(1.0, 0.4, 0.25)))
 
-func vehicles() -> Array[Vehicle]:
-	var list: Array[Vehicle] = []
+func _refresh_vehicle_cache() -> void:
+	_cached_vehicles.clear()
 	for node in get_tree().get_nodes_in_group("vehicles"):
-		if node is Vehicle:
-			list.append(node)
-	return list
+		if node is Vehicle and is_instance_valid(node):
+			_cached_vehicles.append(node as Vehicle)
+
+func vehicles() -> Array[Vehicle]:
+	if _cached_vehicles.is_empty():
+		_refresh_vehicle_cache()
+	return _cached_vehicles
 
 func _process(delta: float) -> void:
 	if not racing:
@@ -488,6 +496,14 @@ func update_hud() -> void:
 	hud.set_times(current, best_lap, last_lap)
 	hud.set_items(player.items, player.item_index, player.can_use_item())
 	hud.set_wrong_way(wrong_way_for > 0.6)
+	hud.set_telemetry(
+		player.get_speed_kmh(),
+		player.get_gear(),
+		player.get_rpm_ratio(),
+		player.get_boost_ratio(),
+		player.is_boosting(),
+		player.nitro_time > 0.0 or player.pad_time > 0.0
+	)
 	if RaceSettings.fuel:
 		hud.set_limiter(player.pit_limiter)
 		hud.set_fuel(player.fuel)

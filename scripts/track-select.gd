@@ -438,7 +438,7 @@ func build_ui() -> void:
 
 	stage_viewport = SubViewport.new()
 	stage_viewport.own_world_3d = true
-	stage_viewport.msaa_3d = Viewport.MSAA_2X
+	stage_viewport.msaa_3d = Viewport.MSAA_4X
 	stage_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	vp_container.add_child(stage_viewport)
 
@@ -451,10 +451,10 @@ func build_ui() -> void:
 	stage_viewport.add_child(orbit_cam)
 
 	var live_badge := PanelContainer.new()
-	live_badge.add_theme_stylebox_override("panel", UIStyle.box(Color(0.03, 0.04, 0.08, 0.74), 8, 6, Color(1, 1, 1, 0.18), 1))
+	live_badge.add_theme_stylebox_override("panel", UIStyle.glass_panel(8, 6, Color(1, 1, 1, 0.18), 1, 8))
 	live_badge.position = Vector2(12, 12)
 	live_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var live_lbl := UIStyle.label("LIVE 3D PREVIEW  ·  DRAG TO ORBIT", 11, true, Color(1, 1, 1, 0.85))
+	var live_lbl := UIStyle.label("LIVE 3D PREVIEW  ·  DRAG TO ORBIT  ·  SCROLL TO ZOOM", 11, true, Color(1, 1, 1, 0.88))
 	live_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	live_badge.add_child(live_lbl)
 	stage_overlay.add_child(live_badge)
@@ -551,6 +551,7 @@ func make_arrow_button(glyph: String) -> Button:
 	btn.add_theme_color_override("font_hover_color", UIStyle.INK)
 	btn.add_theme_color_override("font_pressed_color", UIStyle.INK)
 	btn.add_theme_color_override("font_focus_color", Color.WHITE)
+	UIStyle.wire_button_fx(btn)
 	return btn
 
 func build_preview_card(index: int) -> Button:
@@ -561,6 +562,7 @@ func build_preview_card(index: int) -> Button:
 	var card := Button.new()
 	card.custom_minimum_size = Vector2(146, 112)
 	card.pressed.connect(select_track.bind(index, true))
+	UIStyle.wire_button_fx(card)
 
 	var box := MarginContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -632,6 +634,12 @@ func _on_stage_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			dragging = mb.pressed
 			drag_last = mb.position
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			orbit_distance = clampf(orbit_distance * 0.90, 26.0, 240.0)
+			_update_orbit_camera()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			orbit_distance = clampf(orbit_distance * 1.11, 26.0, 240.0)
+			_update_orbit_camera()
 	elif event is InputEventMouseMotion and dragging:
 		var mm := event as InputEventMouseMotion
 		var delta: Vector2 = mm.position - drag_last
@@ -658,6 +666,12 @@ func _load_3d_preview(index: int, prev: Dictionary) -> void:
 	preview_world = packed.instantiate()
 	preview_world.set_script(null)   # scenery only: no race timer, countdown or HUD
 	preview_holder.add_child(preview_world)
+	var preview_track := preview_world.get_node_or_null("Track")
+	if preview_track is ThemedCircuit:
+		var tc := preview_track as ThemedCircuit
+		GraphicsSettings.apply_to_scene(preview_world, tc.theme_cfg.get("env", {}), tc.theme_id)
+	else:
+		GraphicsSettings.apply_to_scene(preview_world)
 
 	# Silence audio, freeze vehicles cleanly on the start grid, and deactivate the scene's own camera
 	_silence_and_freeze_preview(preview_world)
