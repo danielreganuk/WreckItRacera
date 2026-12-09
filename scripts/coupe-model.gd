@@ -198,45 +198,59 @@ static func material(key: String) -> StandardMaterial3D:
 	match key:
 		"paint":
 			m.albedo_color = PAINT
-			m.roughness = 0.35
+			m.metallic = 0.26
+			m.roughness = 0.22
+			m.metallic_specular = 0.78
+			m.clearcoat_enabled = true
+			m.clearcoat = 1.0
+			m.clearcoat_roughness = 0.05
 		"white":
 			m.albedo_color = Color(0.96, 0.95, 0.93)
-			m.roughness = 0.45
+			m.roughness = 0.32
+			m.clearcoat_enabled = true
+			m.clearcoat = 0.85
+			m.clearcoat_roughness = 0.08
 		"black":
 			m.albedo_color = Color(0.08, 0.08, 0.09)
+			m.roughness = 0.45
 		"glass":
-			m.albedo_color = Color(0.11, 0.14, 0.21)
-			m.roughness = 0.5
-			m.metallic_specular = 0.35
+			m.albedo_color = Color(0.08, 0.11, 0.18)
+			m.roughness = 0.05
+			m.metallic = 0.28
+			m.metallic_specular = 0.92
+			m.clearcoat_enabled = true
+			m.clearcoat = 1.0
+			m.clearcoat_roughness = 0.02
 		"lamp":
 			m.albedo_color = Color(0.98, 0.97, 0.93)
 			m.emission_enabled = true
 			m.emission = Color(1.0, 0.97, 0.9)
-			m.emission_energy_multiplier = 0.45
+			m.emission_energy_multiplier = 1.15
 		"amber":
 			m.albedo_color = Color(1.0, 0.5, 0.1)
 			m.emission_enabled = true
 			m.emission = Color(1.0, 0.45, 0.05)
-			m.emission_energy_multiplier = 0.3
+			m.emission_energy_multiplier = 0.85
 		"tail":
-			m.albedo_color = Color(0.95, 0.25, 0.22)
+			m.albedo_color = Color(0.95, 0.20, 0.18)
 			m.emission_enabled = true
-			m.emission = Color(0.9, 0.1, 0.08)
-			m.emission_energy_multiplier = 0.3
+			m.emission = Color(1.0, 0.12, 0.08)
+			m.emission_energy_multiplier = 1.25
 		"chrome":
-			m.albedo_color = Color(0.8, 0.8, 0.82)
-			m.metallic = 0.7
-			m.roughness = 0.3
+			m.albedo_color = Color(0.86, 0.88, 0.92)
+			m.metallic = 0.90
+			m.roughness = 0.14
 		"tyre":
-			m.albedo_color = Color(0.13, 0.13, 0.15)
-			m.roughness = 0.85
+			m.albedo_color = Color(0.11, 0.11, 0.13)
+			m.roughness = 0.88
 		"gold":
-			m.albedo_color = Color(0.85, 0.7, 0.42)
-			m.metallic = 0.5
-			m.roughness = 0.4
+			m.albedo_color = Color(0.88, 0.72, 0.40)
+			m.metallic = 0.82
+			m.roughness = 0.22
 		"gold_dark":
-			m.albedo_color = Color(0.3, 0.24, 0.14)
-			m.metallic = 0.3
+			m.albedo_color = Color(0.32, 0.25, 0.14)
+			m.metallic = 0.55
+			m.roughness = 0.35
 	materials[key] = m
 	return m
 

@@ -360,10 +360,12 @@ func build_gravel_surface() -> void:
 				st.add_vertex(v[0])
 		prev = cur
 	st.generate_normals()
+	st.index()
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = "GravelSurface"
 	mesh_instance.mesh = st.commit()
 	mesh_instance.material_override = gravel_material()
+	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh_instance)
 
 	# Textured grass floor under the whole stage, for the cells that have no tile
@@ -381,6 +383,7 @@ func build_gravel_surface() -> void:
 	floor.name = "GrassFloor"
 	floor.mesh = fst.commit()
 	floor.material_override = TrackMaterials.terrain_material("", Color(1.0, 0.78, 0.15))
+	floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var centre: Vector2 = (Vector2(scenery_cells.position) + Vector2(scenery_cells.size) * 0.5) * TILE
 	floor.position = Vector3(centre.x, VISUAL_Y - 0.02, centre.y)
 	add_child(floor)
@@ -448,6 +451,7 @@ func build_fences() -> void:
 			collider.transform = Transform3D(Basis.looking_at(flat.normalized(), Vector3.UP), (a + p) * 0.5 + Vector3(0, 1.0, 0))
 			body.add_child(collider)
 	st.generate_normals()
+	st.index()
 	var fences := MeshInstance3D.new()
 	fences.name = "FenceMesh"
 	fences.mesh = st.commit()
@@ -608,6 +612,7 @@ func build_trees_and_rocks() -> void:
 		add_rock(st, at, Vector3(size, size * 0.8, size), GRAVEL.darkened(rng.randf_range(0.1, 0.3)))
 
 	st.generate_normals()
+	st.index()
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = "StageScenery"
 	mesh_instance.mesh = st.commit()

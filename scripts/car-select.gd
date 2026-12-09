@@ -16,10 +16,25 @@ var selected: int = 0
 var selected_livery: int = 0
 var dragging: bool = false
 var drag_last_x: float = 0.0
+var spin_velocity: float = 0.45
+
+const CAR_SPECS: Array[Dictionary] = [
+	{"engine": "TURBO I4", "class": "GROUP B RALLY"},
+	{"engine": "NA I4", "class": "80s CLASSIC"},
+	{"engine": "TWIN-TURBO V8", "class": "GT3 SUPERCAR"},
+	{"engine": "FLAT-6 NA", "class": "TRACK WEAPON"},
+	{"engine": "V10 NA", "class": "AERO SUPERCAR"},
+	{"engine": "TWIN-TURBO I6", "class": "JDM LEGEND"},
+	{"engine": "CROSS-PLANE V8", "class": "MUSCLE ICON"},
+	{"engine": "V12 FORMULA", "class": "OPEN-WHEEL GP"},
+]
 
 var car_title: Label
 var car_counter: Label
 var car_subtitle: Label
+var spec_engine_label: Label
+var spec_redline_label: Label
+var spec_class_label: Label
 var accent_bar: ColorRect
 var confirm_button: Button
 var prev_button: Button
@@ -27,6 +42,12 @@ var next_button: Button
 var stage_viewport: SubViewport
 var turntable: Node3D
 var car_holder: Node3D
+var plinth_ring_mat: StandardMaterial3D
+var underglow_light: OmniLight3D
+var studio_sky_mat: ShaderMaterial
+var stage_cam: Camera3D
+var _cam_preset_buttons: Array[Button] = []
+var _auto_spin: bool = true
 var livery_panel: PanelContainer
 var livery_name_label: Label
 var livery_buttons: Array[Button] = []
@@ -49,8 +70,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not visible or turntable == null:
 		return
-	if not dragging:
-		turntable.rotate_y(delta * 0.45)
+	if not dragging and _auto_spin:
+		spin_velocity = lerpf(spin_velocity, 0.42, minf(delta * 3.5, 1.0))
+		turntable.rotate_y(spin_velocity * delta)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
@@ -116,6 +138,7 @@ func select_livery(index: int, emit_change: bool = true) -> void:
 		var livery: Dictionary = RaceSettings.formula_livery_info(selected_livery)
 		car_subtitle.text = "Open-Wheel Formula · %s" % livery["name"]
 		accent_bar.color = livery["primary"]
+		_update_plinth_accent(livery["primary"])
 		if car_holder != null:
 			var car_node := car_holder.get_child(0) if car_holder.get_child_count() > 0 else null
 			var model := car_node.get_node_or_null("Model") as Node3D if car_node != null else null
@@ -136,13 +159,21 @@ func select_car(index: int, emit_change: bool = true) -> void:
 	car_title.text = info["name"]
 	car_counter.text = "%d / %d" % [selected + 1, count]
 	var is_formula := selected == RaceSettings.FORMULA_CAR_INDEX
+	var accent_col: Color = UIStyle.YELLOW
 	if is_formula:
 		var livery: Dictionary = RaceSettings.formula_livery_info(selected_livery)
 		car_subtitle.text = "Open-Wheel Formula · %s" % livery["name"]
-		accent_bar.color = livery["primary"]
+		accent_col = livery["primary"]
 	else:
 		car_subtitle.text = info.get("subtitle", "")
-		accent_bar.color = info.get("color", UIStyle.YELLOW)
+		accent_col = info.get("color", UIStyle.YELLOW)
+	accent_bar.color = accent_col
+	_update_plinth_accent(accent_col)
+	if spec_engine_label != null and selected < CAR_SPECS.size():
+		spec_engine_label.text = CAR_SPECS[selected]["engine"]
+		spec_class_label.text = CAR_SPECS[selected]["class"]
+		var redline: int = int(CarEngineAudio.PROFILES[selected]["redline"]) if selected < CarEngineAudio.PROFILES.size() else 7200
+		spec_redline_label.text = "%s RPM" % _format_rpm(redline)
 	if livery_panel != null:
 		livery_panel.visible = is_formula
 		update_livery_bar()
@@ -218,8 +249,15 @@ func build_ui() -> void:
 	car_subtitle = UIStyle.label("", 15, false, UIStyle.MUTED)
 	title_col.add_child(car_subtitle)
 
+	var spec_row := HBoxContainer.new()
+	spec_row.add_theme_constant_override("separation", 8)
+	title_col.add_child(spec_row)
+	spec_engine_label = _make_spec_pill(spec_row, UIStyle.CYAN)
+	spec_redline_label = _make_spec_pill(spec_row, UIStyle.YELLOW)
+	spec_class_label = _make_spec_pill(spec_row, Color(0.85, 0.88, 0.94))
+
 	accent_bar = ColorRect.new()
-	accent_bar.custom_minimum_size = Vector2(240, 4)
+	accent_bar.custom_minimum_size = Vector2(260, 4)
 	accent_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	accent_bar.color = UIStyle.YELLOW
 	title_col.add_child(accent_bar)
@@ -258,24 +296,59 @@ func build_ui() -> void:
 	var stage_frame := PanelContainer.new()
 	stage_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stage_frame.add_theme_stylebox_override("panel", UIStyle.box(Color(0.06, 0.08, 0.14, 0.55), 16, 4, Color(1, 1, 1, 0.12), 2))
+	stage_frame.add_theme_stylebox_override("panel", UIStyle.glass_panel(16, 4, Color(1, 1, 1, 0.14), 2, 16))
 	stage_row.add_child(stage_frame)
+
+	var stage_overlay := Control.new()
+	stage_overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage_overlay.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage_frame.add_child(stage_overlay)
 
 	var vp_container := SubViewportContainer.new()
 	vp_container.stretch = true
-	vp_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vp_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vp_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	vp_container.mouse_default_cursor_shape = Control.CURSOR_DRAG
 	vp_container.gui_input.connect(_on_stage_input)
-	stage_frame.add_child(vp_container)
+	stage_overlay.add_child(vp_container)
 
 	stage_viewport = SubViewport.new()
 	stage_viewport.own_world_3d = true
-	stage_viewport.transparent_bg = true
-	stage_viewport.msaa_3d = Viewport.MSAA_2X
+	stage_viewport.transparent_bg = false
+	stage_viewport.msaa_3d = Viewport.MSAA_4X
 	stage_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	vp_container.add_child(stage_viewport)
 	build_studio_scene(stage_viewport)
+
+	# Camera angle preset bar floating in the bottom-right corner of the studio stage
+	var cam_bar := HBoxContainer.new()
+	cam_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	cam_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	cam_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	cam_bar.offset_right = -14
+	cam_bar.offset_bottom = -12
+	cam_bar.add_theme_constant_override("separation", 6)
+	stage_overlay.add_child(cam_bar)
+	var cam_group := ButtonGroup.new()
+	_cam_preset_buttons.clear()
+	var presets: Array = [
+		["3/4 HERO", 34.0, true],
+		["FRONT", 0.0, false],
+		["SIDE", 90.0, false],
+		["REAR", 180.0, false],
+	]
+	for idx in presets.size():
+		var p: Array = presets[idx]
+		var btn := Button.new()
+		btn.text = str(p[0])
+		btn.toggle_mode = true
+		btn.button_group = cam_group
+		btn.button_pressed = idx == 0
+		btn.custom_minimum_size = Vector2(72, 28)
+		UIStyle.style_segment(btn)
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.pressed.connect(_set_camera_preset.bind(float(p[1]), bool(p[2])))
+		cam_bar.add_child(btn)
+		_cam_preset_buttons.append(btn)
 
 	next_button = make_arrow_button("›")
 	next_button.tooltip_text = "Next car"
@@ -349,13 +422,50 @@ func make_arrow_button(glyph: String) -> Button:
 	btn.add_theme_color_override("font_hover_color", UIStyle.INK)
 	btn.add_theme_color_override("font_pressed_color", UIStyle.INK)
 	btn.add_theme_color_override("font_focus_color", Color.WHITE)
+	UIStyle.wire_button_fx(btn)
 	return btn
+
+func _make_spec_pill(parent: HBoxContainer, accent: Color) -> Label:
+	var p := PanelContainer.new()
+	var sb := UIStyle.box(Color(accent.r, accent.g, accent.b, 0.14), 6, 4, Color(accent.r, accent.g, accent.b, 0.42), 1)
+	sb.content_margin_left = 9
+	sb.content_margin_right = 9
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	p.add_theme_stylebox_override("panel", sb)
+	var lbl := UIStyle.label("", 11, true, accent.lightened(0.25))
+	p.add_child(lbl)
+	parent.add_child(p)
+	return lbl
+
+static func _format_rpm(rpm: int) -> String:
+	var thousands: int = rpm / 1000
+	var rem: int = rpm % 1000
+	return "%d,%03d" % [thousands, rem]
+
+func _update_plinth_accent(col: Color) -> void:
+	var bright: Color = col.lightened(0.25) if col.get_luminance() < 0.25 else col
+	if plinth_ring_mat != null:
+		plinth_ring_mat.albedo_color = bright
+		plinth_ring_mat.emission = bright
+	if underglow_light != null:
+		underglow_light.light_color = bright
+	if studio_sky_mat != null:
+		studio_sky_mat.set_shader_parameter("accent_color", bright)
+
+func _set_camera_preset(angle_deg: float, auto_spin: bool) -> void:
+	_auto_spin = auto_spin
+	spin_velocity = 0.42 if auto_spin else 0.0
+	if turntable != null:
+		var tw := create_tween()
+		tw.tween_property(turntable, "rotation_degrees:y", angle_deg, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func build_preview_card(index: int) -> Button:
 	var info: Dictionary = RaceSettings.CARS[index]
 	var card := Button.new()
 	card.custom_minimum_size = Vector2(140, 108)
 	card.pressed.connect(select_car.bind(index, true))
+	UIStyle.wire_button_fx(card)
 
 	var box := MarginContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -403,6 +513,7 @@ func build_livery_button(index: int) -> Button:
 	btn.custom_minimum_size = Vector2(54, 34)
 	btn.tooltip_text = livery["name"]
 	btn.pressed.connect(select_livery.bind(index, true))
+	UIStyle.wire_button_fx(btn)
 
 	var box := MarginContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -472,58 +583,102 @@ func _on_stage_input(event: InputEvent) -> void:
 		var dx: float = event.position.x - drag_last_x
 		drag_last_x = event.position.x
 		turntable.rotate_y(dx * 0.012)
+		spin_velocity = clampf(dx * 0.16, -5.5, 5.5)
 
 # 3D Studio Showroom
 
 func build_studio_scene(vp: SubViewport) -> void:
 	var studio := Node3D.new()
 	vp.add_child(studio)
-	setup_studio_lighting(studio)
+	studio_sky_mat = setup_studio_lighting(studio, true)
 
-	# Sleek circular showroom turntable plinth
+	# Reflective dark carbon photography studio floor beneath the turntable
+	var studio_floor := MeshInstance3D.new()
+	var fplane := PlaneMesh.new()
+	fplane.size = Vector2(22.0, 22.0)
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(0.035, 0.042, 0.068)
+	fmat.metallic = 0.42
+	fmat.roughness = 0.16
+	fmat.clearcoat_enabled = true
+	fmat.clearcoat = 0.85
+	fmat.clearcoat_roughness = 0.08
+	fplane.material = fmat
+	studio_floor.mesh = fplane
+	studio_floor.position = Vector3(0.0, -0.132, 0.0)
+	studio.add_child(studio_floor)
+
+	# Livery-matched neon floor accent pool beneath the plinth
+	underglow_light = OmniLight3D.new()
+	underglow_light.position = Vector3(0.0, 0.35, 0.0)
+	underglow_light.light_color = UIStyle.YELLOW
+	underglow_light.light_energy = 1.65
+	underglow_light.omni_range = 4.6
+	underglow_light.omni_attenuation = 1.5
+	studio.add_child(underglow_light)
+
+	# Sleek circular motorsport showroom turntable plinth with dual glowing rim accents
 	turntable = Node3D.new()
 	turntable.rotation_degrees.y = 32.0
 	studio.add_child(turntable)
 
 	var plinth := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.62
-	cyl.bottom_radius = 1.72
-	cyl.height = 0.12
-	cyl.radial_segments = 48
+	cyl.top_radius = 1.66
+	cyl.bottom_radius = 1.78
+	cyl.height = 0.13
+	cyl.radial_segments = 64
 	var plinth_mat := StandardMaterial3D.new()
-	plinth_mat.albedo_color = Color(0.11, 0.13, 0.18)
-	plinth_mat.metallic = 0.25
-	plinth_mat.roughness = 0.55
+	plinth_mat.albedo_color = Color(0.08, 0.095, 0.135)
+	plinth_mat.metallic = 0.55
+	plinth_mat.roughness = 0.28
+	plinth_mat.clearcoat_enabled = true
+	plinth_mat.clearcoat = 0.85
+	plinth_mat.clearcoat_roughness = 0.08
 	cyl.material = plinth_mat
 	plinth.mesh = cyl
-	plinth.position = Vector3(0, -0.06, 0)
+	plinth.position = Vector3(0, -0.065, 0)
 	turntable.add_child(plinth)
 
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 1.56
-	torus.outer_radius = 1.63
-	torus.rings = 48
-	torus.ring_segments = 12
-	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = UIStyle.YELLOW
-	ring_mat.emission_enabled = true
-	ring_mat.emission = UIStyle.YELLOW
-	ring_mat.emission_energy_multiplier = 0.6
-	torus.material = ring_mat
+	torus.inner_radius = 1.60
+	torus.outer_radius = 1.67
+	torus.rings = 64
+	torus.ring_segments = 16
+	plinth_ring_mat = StandardMaterial3D.new()
+	plinth_ring_mat.albedo_color = UIStyle.YELLOW
+	plinth_ring_mat.emission_enabled = true
+	plinth_ring_mat.emission = UIStyle.YELLOW
+	plinth_ring_mat.emission_energy_multiplier = 1.65
+	torus.material = plinth_ring_mat
 	ring.mesh = torus
 	ring.position = Vector3(0, -0.002, 0)
 	turntable.add_child(ring)
 
+	var inner_ring := MeshInstance3D.new()
+	var itorus := TorusMesh.new()
+	itorus.inner_radius = 1.18
+	itorus.outer_radius = 1.21
+	itorus.rings = 48
+	itorus.ring_segments = 10
+	var inner_mat := StandardMaterial3D.new()
+	inner_mat.albedo_color = Color(0.55, 0.62, 0.78)
+	inner_mat.metallic = 0.85
+	inner_mat.roughness = 0.22
+	itorus.material = inner_mat
+	inner_ring.mesh = itorus
+	inner_ring.position = Vector3(0, 0.001, 0)
+	turntable.add_child(inner_ring)
+
 	car_holder = Node3D.new()
 	turntable.add_child(car_holder)
 
-	var cam := Camera3D.new()
-	cam.fov = 30.0
-	studio.add_child(cam)
-	cam.look_at_from_position(Vector3(0.0, 1.48, 4.75), Vector3(0.0, 0.34, 0.0), Vector3.UP)
-	cam.current = true
+	stage_cam = Camera3D.new()
+	stage_cam.fov = 30.0
+	studio.add_child(stage_cam)
+	stage_cam.look_at_from_position(Vector3(0.0, 1.44, 4.65), Vector3(0.0, 0.34, 0.0), Vector3.UP)
+	stage_cam.current = true
 
 func rebuild_showcase_car(index: int) -> void:
 	if car_holder == null:
@@ -533,41 +688,58 @@ func rebuild_showcase_car(index: int) -> void:
 		child.queue_free()
 	var livery_idx: int = selected_livery if index == RaceSettings.FORMULA_CAR_INDEX else -1
 	var car := Vehicle.build_showcase_car(index, "1", livery_idx)
+	car.scale = Vector3.ONE * 0.90
 	car_holder.add_child(car)
+	create_tween().tween_property(car, "scale", Vector3.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-static func setup_studio_lighting(parent: Node3D) -> void:
+static func setup_studio_lighting(parent: Node3D, enable_ssr: bool = false) -> ShaderMaterial:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.32, 0.54, 0.88)
-	sky_mat.sky_horizon_color = Color(0.76, 0.84, 0.96)
-	sky_mat.ground_bottom_color = Color(0.14, 0.16, 0.22)
-	sky_mat.ground_horizon_color = Color(0.45, 0.50, 0.60)
-	sky.sky_material = sky_mat
+	var sky := GraphicsSettings.create_studio_sky(UIStyle.YELLOW)
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.8
+	env.ambient_light_energy = 0.95
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.10
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 1.10
+	env.glow_enabled = true
+	env.glow_intensity = 0.60
+	env.glow_strength = 0.90
+	env.glow_hdr_threshold = 1.02
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.ssr_enabled = enable_ssr
+	if enable_ssr:
+		env.ssr_max_steps = 48
+		env.ssr_fade_in = 0.15
+		env.ssr_fade_out = 1.8
+		env.ssr_depth_tolerance = 0.25
 	var we := WorldEnvironment.new()
 	we.environment = env
 	parent.add_child(we)
 
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-40, 34, 0)
-	key.light_energy = 1.65
+	key.rotation_degrees = Vector3(-42, 34, 0)
+	key.light_color = Color(1.0, 0.97, 0.92)
+	key.light_energy = 1.95
 	key.shadow_enabled = true
+	key.shadow_bias = 0.025
 	parent.add_child(key)
 
 	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-24, -142, 0)
-	rim.light_color = Color(0.84, 0.91, 1.0)
-	rim.light_energy = 0.85
+	rim.rotation_degrees = Vector3(-22, -142, 0)
+	rim.light_color = Color(0.76, 0.90, 1.0)
+	rim.light_energy = 1.25
 	parent.add_child(rim)
 
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-16, -45, 0)
-	fill.light_energy = 0.45
+	fill.light_color = Color(1.0, 0.90, 0.78)
+	fill.light_energy = 0.58
 	parent.add_child(fill)
+	return sky.sky_material as ShaderMaterial
 
 # Offscreen 3D thumbnail capture for the bottom preview strip (cached per session)
 

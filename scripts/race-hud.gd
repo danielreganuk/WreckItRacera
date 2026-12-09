@@ -54,6 +54,125 @@ var minimap_panel: PanelContainer
 var minimap: Minimap
 var minimap_title: Label
 var minimap_mode_badge: Label
+var speed_cluster: SpeedCluster
+var speed_lines: SpeedLines
+var vignette_rect: ColorRect
+var _vignette_mat: ShaderMaterial
+var fps_badge: PanelContainer
+var fps_label: Label
+
+# High-speed radial motion lines around the viewport perimeter during top speed & boost
+class SpeedLines extends Control:
+	var intensity: float = 0.0
+	var boost_tint: Color = Color(0.28, 0.86, 1.0)
+	var _phase: float = 0.0
+
+	func set_state(new_intensity: float, is_nitro: bool) -> void:
+		intensity = clampf(new_intensity, 0.0, 1.0)
+		boost_tint = Color(0.28, 0.86, 1.0) if is_nitro else Color(1.0, 0.78, 0.22)
+		visible = GraphicsSettings.speed_lines and intensity > 0.02
+
+	func _process(delta: float) -> void:
+		if not visible:
+			return
+		_phase += delta * (12.0 + intensity * 18.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		if intensity <= 0.02 or size.x < 10.0:
+			return
+		var center := size * 0.5
+		var max_r: float = center.length()
+		var rays: int = 34
+		for i in rays:
+			var angle: float = (TAU * float(i) / float(rays)) + sin(float(i) * 1.7 + _phase * 0.35) * 0.025
+			var pulse: float = fposmod(float(i) * 0.37 + _phase * 0.42, 1.0)
+			var inner_frac: float = lerpf(0.76, 0.56, intensity) + pulse * 0.14
+			var outer_frac: float = minf(inner_frac + 0.18 + intensity * 0.12, 1.08)
+			var dir := Vector2(cos(angle), sin(angle))
+			var p0: Vector2 = center + dir * (max_r * inner_frac)
+			var p1: Vector2 = center + dir * (max_r * outer_frac)
+			var alpha: float = intensity * (0.28 + 0.35 * sin(pulse * PI))
+			var col: Color = Color.WHITE.lerp(boost_tint, 0.55)
+			col.a = alpha
+			draw_line(p0, p1, col, 1.6 + intensity * 1.8, true)
+
+# Sleek motorsport digital tachometer, gear badge, km/h speedometer, and boost gauge
+class SpeedCluster extends Control:
+	var speed_kmh: float = 0.0
+	var gear: int = 1
+	var rpm_ratio: float = 0.0
+	var boost_ratio: float = 0.0
+	var boosting: bool = false
+	var is_nitro: bool = false
+
+	func set_telemetry(kmh: float, g: int, rpm: float, boost: float, is_boost: bool, nitro: bool) -> void:
+		speed_kmh = kmh
+		gear = g
+		rpm_ratio = clampf(rpm, 0.0, 1.0)
+		boost_ratio = clampf(boost, 0.0, 1.0)
+		boosting = is_boost
+		is_nitro = nitro
+		queue_redraw()
+
+	func _draw() -> void:
+		var rect := Rect2(Vector2.ZERO, size)
+		var border_col: Color = (Color(0.28, 0.86, 1.0, 0.72) if is_nitro else Color(1.0, 0.78, 0.15, 0.72)) if boosting else UIStyle.BORDER_GLASS
+		draw_style_box(UIStyle.glass_panel(14, 0, border_col, 2 if boosting else 1, 14), rect)
+
+		# 18-segment LED RPM shift-light bar along the top
+		var segs: int = 18
+		var pad_x: float = 14.0
+		var bar_w: float = size.x - pad_x * 2.0
+		var gap: float = 3.0
+		var seg_w: float = (bar_w - gap * float(segs - 1)) / float(segs)
+		var lit_count: int = int(round(rpm_ratio * float(segs)))
+		var redline_blink: bool = rpm_ratio > 0.92 and fmod(Time.get_ticks_msec() / 1000.0, 0.14) < 0.07
+		for i in segs:
+			var frac: float = float(i) / float(segs - 1)
+			var sx: float = pad_x + float(i) * (seg_w + gap)
+			var lit: bool = i < lit_count
+			var col: Color
+			if not lit:
+				col = Color(1, 1, 1, 0.10)
+			elif redline_blink and frac > 0.78:
+				col = UIStyle.CYAN
+			elif frac > 0.82:
+				col = UIStyle.RED
+			elif frac > 0.58:
+				col = UIStyle.YELLOW
+			else:
+				col = Color(0.92, 0.96, 1.0)
+			draw_rect(Rect2(sx, 10.0, seg_w, 8.0), col, true)
+
+		var disp: Font = UIStyle.display_font()
+		var body: Font = UIStyle.body_font()
+
+		# Gear badge on the left
+		var gear_rect := Rect2(14.0, 26.0, 44.0, 44.0)
+		var gear_bg := Color(1.0, 0.78, 0.15, 0.18) if rpm_ratio > 0.85 else Color(1, 1, 1, 0.08)
+		var gear_edge := UIStyle.RED if rpm_ratio > 0.90 else UIStyle.YELLOW
+		draw_style_box(UIStyle.box(gear_bg, 9, 0, gear_edge, 2), gear_rect)
+		var g_text: String = "R" if gear < 0 else str(clampi(gear, 1, 6))
+		var g_size: Vector2 = disp.get_string_size(g_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 28)
+		var g_base: float = gear_rect.position.y + gear_rect.size.y * 0.5 + (disp.get_ascent(28) - disp.get_descent(28)) * 0.5
+		draw_string(disp, Vector2(gear_rect.position.x + (gear_rect.size.x - g_size.x) * 0.5 - 1.0, g_base), g_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, UIStyle.YELLOW if gear > 0 else UIStyle.RED)
+
+		# Digital KM/H readout
+		var spd_str: String = "%03d" % clampi(int(round(speed_kmh)), 0, 999)
+		var spd_col: Color = UIStyle.CYAN if (boosting and is_nitro) else (UIStyle.YELLOW if boosting else Color.WHITE)
+		draw_string(disp, Vector2(72.0, 62.0), spd_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, spd_col)
+		var spd_w: float = disp.get_string_size(spd_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
+		draw_string(body, Vector2(72.0 + spd_w + 12.0, 59.0), "KM/H", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UIStyle.MUTED)
+
+		# Integrated boost progress strip along the bottom edge
+		if boosting or boost_ratio > 0.01:
+			var bx: float = 14.0
+			var by: float = size.y - 10.0
+			var bw: float = size.x - 28.0
+			draw_rect(Rect2(bx, by, bw, 4.0), Color(1, 1, 1, 0.12), true)
+			var bcol: Color = UIStyle.CYAN if is_nitro else UIStyle.YELLOW
+			draw_rect(Rect2(bx, by, bw * clampf(boost_ratio, 0.08, 1.0), 4.0), bcol, true)
 
 # A thin rounded progress bar
 class Bar extends Control:
@@ -315,15 +434,85 @@ class Minimap extends Control:
 					draw_line(pos + dir * 2.0, pos + dir * 7.0, Color.WHITE, 1.8, true)
 
 func _ready() -> void:
+	build_vignette()
+	build_speed_lines()
 	build_position()
 	build_gantry()
 	build_timer()
+	build_fps_badge()
 	build_toast()
 	build_minimap()
+	build_speed_cluster()
 	build_item_panel()
 	build_event_panel()
 	build_wrong_way()
 	build_fuel()
+
+func build_vignette() -> void:
+	var sh := Shader.new()
+	sh.code = """shader_type canvas_item;
+uniform float vignette_strength = 0.30;
+uniform float boost_amount = 0.0;
+uniform vec3 boost_color : source_color = vec3(0.24, 0.85, 1.0);
+void fragment() {
+	vec2 uv = UV - vec2(0.5);
+	float dist = length(uv * vec2(1.15, 1.0));
+	float vig = smoothstep(0.46, 0.92, dist);
+	vec3 col = mix(vec3(0.01, 0.015, 0.03), boost_color, boost_amount * 0.42);
+	float alpha = clamp(vig * (vignette_strength + boost_amount * 0.16), 0.0, 0.55);
+	COLOR = vec4(col, alpha);
+}
+"""
+	_vignette_mat = ShaderMaterial.new()
+	_vignette_mat.shader = sh
+	vignette_rect = ColorRect.new()
+	vignette_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette_rect.material = _vignette_mat
+	add_child(vignette_rect)
+
+func build_speed_lines() -> void:
+	speed_lines = SpeedLines.new()
+	speed_lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	speed_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	speed_lines.visible = false
+	add_child(speed_lines)
+
+func build_speed_cluster() -> void:
+	speed_cluster = SpeedCluster.new()
+	speed_cluster.custom_minimum_size = Vector2(258, 84)
+	speed_cluster.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	speed_cluster.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	speed_cluster.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	speed_cluster.offset_bottom = -18
+	speed_cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(speed_cluster)
+
+func set_telemetry(speed_kmh: float, gear: int, rpm_ratio: float, boost_ratio: float, boosting: bool, is_nitro: bool) -> void:
+	if speed_cluster != null:
+		speed_cluster.set_telemetry(speed_kmh, gear, rpm_ratio, boost_ratio, boosting, is_nitro)
+	if speed_lines != null:
+		var line_amt: float = clampf((speed_kmh - 195.0) / 145.0, 0.0, 0.45)
+		if boosting:
+			line_amt = maxf(line_amt, 0.85 if is_nitro else 0.65)
+		speed_lines.set_state(line_amt, is_nitro)
+	if _vignette_mat != null:
+		var b_amt: float = (0.85 if is_nitro else 0.55) if boosting else clampf((speed_kmh - 210.0) / 160.0, 0.0, 0.25)
+		_vignette_mat.set_shader_parameter("boost_amount", b_amt)
+		_vignette_mat.set_shader_parameter("boost_color", Color(0.24, 0.86, 1.0) if is_nitro else Color(1.0, 0.72, 0.18))
+
+func build_fps_badge() -> void:
+	fps_badge = PanelContainer.new()
+	fps_badge.add_theme_stylebox_override("panel", UIStyle.glass_panel(8, 6, Color(0.20, 0.86, 1.0, 0.35), 1, 8))
+	fps_badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	fps_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	fps_badge.offset_right = -24
+	fps_badge.offset_top = 158
+	fps_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_badge.visible = GraphicsSettings.show_fps
+	add_child(fps_badge)
+	fps_label = UIStyle.label("60 FPS", 13, true, UIStyle.CYAN)
+	fps_badge.add_child(fps_label)
 
 # Position and lap, top left
 
@@ -440,7 +629,7 @@ func build_gantry() -> void:
 	gantry_holder.offset_top = 24
 	add_child(gantry_holder)
 	gantry = PanelContainer.new()
-	gantry.add_theme_stylebox_override("panel", UIStyle.box(Color(0.05, 0.05, 0.06, 0.95), 16, 14))
+	gantry.add_theme_stylebox_override("panel", UIStyle.glass_panel(16, 14, Color(1, 1, 1, 0.18), 1, 18))
 	gantry_holder.add_child(gantry)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
@@ -486,7 +675,7 @@ func hide_gantry() -> void:
 
 func build_timer() -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 14, 14))
+	panel.add_theme_stylebox_override("panel", UIStyle.glass_panel(14, 14, UIStyle.BORDER_GLASS, 1, 14))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.offset_right = -24
@@ -538,16 +727,18 @@ func show_toast(title: String, sub: String = "", colour: Color = Color.WHITE) ->
 	if toast_tween != null:
 		toast_tween.kill()
 	toast.modulate.a = 1.0
-	toast.scale = Vector2.ONE
+	toast.pivot_offset = toast.size * 0.5
+	toast.scale = Vector2(1.22, 1.22)
 	toast_tween = create_tween()
-	toast_tween.tween_interval(1.6)
-	toast_tween.tween_property(toast, "modulate:a", 0.0, 0.5)
+	toast_tween.tween_property(toast, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	toast_tween.tween_interval(1.45)
+	toast_tween.tween_property(toast, "modulate:a", 0.0, 0.45)
 
 # Power-ups, bottom right
 
 func build_minimap() -> void:
 	minimap_panel = PanelContainer.new()
-	minimap_panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.PANEL, 14, 10, Color(1, 1, 1, 0.14), 1))
+	minimap_panel.add_theme_stylebox_override("panel", UIStyle.glass_panel(14, 10, UIStyle.BORDER_GLASS, 1, 14))
 	minimap_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	minimap_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	minimap_panel.offset_left = 24
@@ -684,6 +875,10 @@ func _process(delta: float) -> void:
 		event_sub_left -= delta
 		if event_sub_left <= 0.0:
 			event_sub.visible = false
+	if fps_badge != null:
+		fps_badge.visible = GraphicsSettings.show_fps
+		if fps_badge.visible:
+			fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 
 func show_event_panel() -> void:
 	event_holder.visible = true
@@ -765,14 +960,15 @@ func show_results(place: int, total: int, race_time: float, best_lap: float, new
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(holder)
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UIStyle.box(Color(0.05, 0.06, 0.09, 0.96), 20, 36))
+	panel.add_theme_stylebox_override("panel", UIStyle.glass_panel(20, 34, UIStyle.YELLOW if place == 1 else UIStyle.BORDER_GLASS, 2 if place == 1 else 1, 24))
 	holder.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
 	column.custom_minimum_size.x = 420
 	panel.add_child(column)
 
-	column.add_child(UIStyle.label("FINISHED", 22, true, UIStyle.MUTED))
+	var header_text: String = "VICTORY!" if place == 1 else ("PODIUM FINISH" if place <= 3 else "RACE COMPLETE")
+	column.add_child(UIStyle.label(header_text, 22, true, UIStyle.YELLOW if place == 1 else UIStyle.MUTED))
 	var place_row := HBoxContainer.new()
 	place_row.add_theme_constant_override("separation", 8)
 	column.add_child(place_row)

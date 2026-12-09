@@ -41,6 +41,20 @@ var _shift_start_rpm: float
 var _upshifting: bool
 var _sputter_phase: float
 
+func get_gear() -> int:
+	return _gear + 1
+
+func get_rpm() -> float:
+	return _rpm
+
+func get_redline() -> float:
+	return float(_profile.get("redline", 7200.0))
+
+func get_rpm_ratio() -> float:
+	var idle: float = float(_profile.get("idle", 900.0))
+	var redline: float = float(_profile.get("redline", 7200.0))
+	return clampf(inverse_lerp(idle, redline, _rpm), 0.0, 1.0)
+
 func _ready() -> void:
 	_intake = _make_player("IntakeSound")
 	use_profile(0)

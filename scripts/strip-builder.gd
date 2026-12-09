@@ -108,10 +108,13 @@ func progress_at(p: Vector3) -> float:
 	return -to_local(p).z / length
 
 func add_mesh(mesh_name: String, st: SurfaceTool, material: Material) -> MeshInstance3D:
+	st.index()
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = mesh_name
 	mesh_instance.mesh = st.commit()
 	mesh_instance.material_override = material
+	if mesh_name == "Road" or mesh_name == "Ground":
+		mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh_instance)
 	return mesh_instance
 

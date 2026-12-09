@@ -235,6 +235,60 @@ var item_sound: AudioStreamPlayer3D
 var burn_fire: GPUParticles3D
 var burn_smoke: GPUParticles3D
 
+# Visual polish: underbody contact shadow, working brake lights, boost glow light, impact sparks
+static var _contact_shadow_tex: ImageTexture = null
+static var _spark_mesh: BoxMesh = null
+var _contact_shadow: MeshInstance3D = null
+var _contact_shadow_mat: StandardMaterial3D = null
+var _brake_mat: StandardMaterial3D = null
+var _brake_lamps: Array[MeshInstance3D] = []
+var _f1_rain_light: MeshInstance3D = null
+var _headlight_cones: Array[MeshInstance3D] = []
+var _headlight_cone_mat: StandardMaterial3D = null
+var _boost_light: OmniLight3D = null
+var _sparks: GPUParticles3D = null
+var _prev_gear: int = 1
+var _backfire_timer: float = 0.0
+var _has_ramps_checked: bool = false
+var _has_ramps: bool = false
+var _night_lights_floor: float = 0.0
+var _headlights_amount: float = 0.0
+
+# Telemetry helpers for HUD
+func get_speed_kmh() -> float:
+	var v2 := Vector2(sphere.linear_velocity.x, sphere.linear_velocity.z)
+	return v2.length() * 22.0
+
+func get_gear() -> int:
+	var forward_speed: float = sphere.linear_velocity.dot(car_axes()[0])
+	if forward_speed < -0.6:
+		return -1
+	var car_audio := engine_sound as CarEngineAudio
+	if car_audio != null:
+		return car_audio.get_gear()
+	return clampi(int(absf(linear_speed) * 5.0) + 1, 1, 6)
+
+func get_rpm_ratio() -> float:
+	var car_audio := engine_sound as CarEngineAudio
+	if car_audio != null:
+		return car_audio.get_rpm_ratio()
+	return clampf(absf(linear_speed), 0.1, 1.0)
+
+func get_boost_ratio() -> float:
+	if nitro_time > 0.0:
+		return clampf(nitro_time / NITRO_TIME, 0.0, 1.0)
+	if pad_time > 0.0:
+		return clampf(pad_time / PAD_TIME, 0.0, 1.0)
+	if boost_time > 0.0:
+		return clampf(boost_time / 5.0, 0.0, 1.0)
+	return 0.0
+
+func is_braking() -> bool:
+	if controls_locked:
+		return false
+	var forward_speed: float = sphere.linear_velocity.dot(car_axes()[0])
+	return (input.z < -0.15 and forward_speed > 0.4) or (input.z < -0.25 and forward_speed < -0.2)
+
 # Public Functions
 
 func get_vehicle_position() -> Vector3: return vehicle_model.global_position
@@ -246,7 +300,9 @@ func _ready() -> void:
 	make_gravel_effects()
 	make_event_effects()
 	make_item_effects()
+	make_polish_effects()
 	set_render_layer(vehicle_model)
+	call_deferred("_check_dark_theme_lights")
 
 func set_render_layer(node: Node) -> void:
 	for child in node.get_children():
@@ -257,8 +313,8 @@ func set_render_layer(node: Node) -> void:
 # Paint the body and set the race number on both doors
 
 func apply_livery() -> void:
+	var model := vehicle_model.get_node_or_null("Model") as Node3D
 	if car_index == RaceSettings.FORMULA_CAR_INDEX:
-		var model := vehicle_model.get_node_or_null("Model") as Node3D
 		if model != null:
 			var livery_idx: int = formula_livery if formula_livery >= 0 else RaceSettings.formula_livery
 			var livery: Dictionary = RaceSettings.formula_livery_info(livery_idx)
@@ -266,10 +322,63 @@ func apply_livery() -> void:
 			paint_material = apply_formula_livery(model, livery_idx)
 	elif vehicle_body != null:
 		paint_material = apply_paint_to_body(vehicle_body, paint_color)
+	if model != null:
+		enhance_model_materials(model)
 	for side in ["NumberLeft", "NumberRight"]:
 		var label := get_node_or_null("Container/RallyKit/" + side) as Label3D
 		if label != null:
 			label.text = car_number
+
+# Upgrades glass, chrome, rims, rubber & clearcoat ONCE on each shared car mesh (skipping livery-overridden surfaces)
+static func enhance_model_materials(model: Node3D) -> void:
+	for child in model.get_children():
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			if mi.mesh != null:
+				var is_wheel: bool = mi.name.begins_with("wheel")
+				var is_body: bool = mi.name == "body"
+				for s in mi.mesh.get_surface_count():
+					if mi.get_surface_override_material(s) != null:
+						continue
+					var base := mi.mesh.surface_get_material(s) as StandardMaterial3D
+					if base == null or base.has_meta("_enhanced"):
+						continue
+					var n := base.resource_name.to_lower()
+					# Leave per-car livery surfaces untouched for apply_paint_to_body / apply_formula_livery
+					if is_body and (s == 0 or n == "paint" or n == "accent" or n == "helmet"):
+						continue
+					if is_wheel and (n == "tyre_ring" or n == "rim"):
+						continue
+					var mat := base.duplicate() as StandardMaterial3D
+					mat.set_meta("_enhanced", true)
+					if n.contains("glass") or n.contains("window") or n.contains("windscreen") or n.contains("visor"):
+						mat.albedo_color = mat.albedo_color.darkened(0.18)
+						mat.roughness = 0.05
+						mat.metallic = 0.28
+						mat.metallic_specular = 0.92
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 1.0
+						mat.clearcoat_roughness = 0.02
+					elif n.contains("chrome") or n.contains("rim") or n.contains("metal") or n.contains("exhaust") or n.contains("silver") or n.contains("alloy") or n.contains("gold"):
+						mat.metallic = maxf(mat.metallic, 0.84)
+						mat.roughness = minf(mat.roughness, 0.20)
+						mat.metallic_specular = 0.85
+					elif n.contains("tyre") or n.contains("tire") or n.contains("rubber") or (is_wheel and mat.albedo_color.get_luminance() < 0.16):
+						mat.roughness = 0.88
+						mat.metallic = 0.0
+						mat.metallic_specular = 0.22
+					elif n.contains("lamp") or n.contains("headlight") or n.contains("tail") or n.contains("light") or n.contains("brake"):
+						mat.roughness = 0.14
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.9
+					elif not is_wheel and mat.albedo_color.get_luminance() > 0.08:
+						mat.roughness = minf(mat.roughness, 0.36)
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.65
+						mat.clearcoat_roughness = 0.09
+					mi.mesh.surface_set_material(s, mat)
+		if child is Node3D:
+			enhance_model_materials(child as Node3D)
 
 static func apply_paint_to_body(body: MeshInstance3D, color: Color) -> StandardMaterial3D:
 	var source := body.get_active_material(0) as StandardMaterial3D
@@ -277,12 +386,13 @@ static func apply_paint_to_body(body: MeshInstance3D, color: Color) -> StandardM
 		return null
 	var mat := source.duplicate() as StandardMaterial3D
 	mat.albedo_color = color
-	# Glossy lacquered paint
-	mat.roughness = 0.3
-	mat.metallic_specular = 0.6
+	# Showroom automotive metallic clearcoat finish (reflects ProceduralSky IBL)
+	mat.metallic = maxf(mat.metallic, 0.24)
+	mat.roughness = 0.22
+	mat.metallic_specular = 0.75
 	mat.clearcoat_enabled = true
 	mat.clearcoat = 1.0
-	mat.clearcoat_roughness = 0.08
+	mat.clearcoat_roughness = 0.05
 	body.set_surface_override_material(0, mat)
 	return mat
 
@@ -407,6 +517,7 @@ static func build_showcase_car(index: int, number_text: String = "1", livery_ind
 		var body := model.get_node_or_null("body") as MeshInstance3D
 		if body != null:
 			apply_paint_to_body(body, spec["paint"])
+	enhance_model_materials(model)
 	var kit := preload("res://scenes/rally-kit.tscn").instantiate() as Node3D
 	kit.name = "RallyKit"
 	kit.scale = Vector3.ONE * 0.72
@@ -457,6 +568,7 @@ func use_car(index: int, livery_index: int = -1) -> void:
 			label.position = Vector3(signf(label.position.x) * number_position.x, number_position.y, number_position.z)
 	apply_livery()
 	set_render_layer(model)
+	_sync_brake_lamp_layout()
 
 func set_formula_livery(livery_index: int) -> void:
 	formula_livery = posmod(livery_index, RaceSettings.FORMULA_LIVERIES.size())
@@ -550,8 +662,14 @@ func _physics_process(delta):
 	effect_wheels(delta)
 	effect_trails()
 	effect_gravel(delta)
+	effect_polish(delta)
 
 func fit_model_over_ramp(delta: float) -> void:
+	if not _has_ramps_checked:
+		_has_ramps_checked = true
+		_has_ramps = not get_tree().get_nodes_in_group("ramp_surface").is_empty()
+	if not _has_ramps:
+		return
 	# The tyres and bumpers reach a ramp before the central rolling sphere does.
 	# Lift the model for clearance while the sphere still controls driving and jumps.
 	var state := get_world_3d().direct_space_state
@@ -838,6 +956,13 @@ func resolve_car_contact(other: Vehicle, n: Vector3, depth: float, first_frame: 
 		spin_from_hit(other, self, their_hit * 0.5)
 	_play_impact(total)
 	other._play_impact(total)
+	if total >= 1.2:
+		var mid_pt: Vector3 = (sphere.global_position + other.sphere.global_position) * 0.5
+		_emit_sparks(mid_pt)
+		if not ai_controlled or not other.ai_controlled:
+			var view := get_parent().get_node_or_null("View")
+			if view != null and view.has_method("add_shake"):
+				view.add_shake(clampf(total * 0.045, 0.06, 0.28))
 
 # The victim spins away from the side that was hit. A hit on the front or back barely twists it.
 # Bigger hits spin it faster and keep it off the throttle longer.
@@ -1478,9 +1603,213 @@ func start_uturn() -> void:
 
 # Brightness 0 (day, lights off) to 1 (full night)
 func set_headlights(amount: float) -> void:
+	_headlights_amount = amount
+	var effective: float = maxf(amount, _night_lights_floor)
 	for lamp in headlights:
-		lamp.visible = amount > 0.01
-		lamp.light_energy = amount * (2.5 if lamp is OmniLight3D else 9.0)
+		lamp.visible = effective > 0.01
+		lamp.light_energy = effective * (2.5 if lamp is OmniLight3D else 9.0)
+
+func _check_dark_theme_lights() -> void:
+	var track_node := get_parent().get_node_or_null("Track") if get_parent() != null else null
+	if track_node != null and "theme_id" in track_node:
+		var tid: String = str(track_node.get("theme_id"))
+		if GraphicsSettings.is_dark_theme(tid):
+			_night_lights_floor = 0.65 if tid == "neon_tokyo" or tid == "space" else 0.35
+			set_headlights(_headlights_amount)
+
+static func _get_contact_shadow_texture() -> ImageTexture:
+	if _contact_shadow_tex != null:
+		return _contact_shadow_tex
+	var n: int = 64
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var u: float = (float(x) + 0.5) / float(n) * 2.0 - 1.0
+			var v: float = (float(y) + 0.5) / float(n) * 2.0 - 1.0
+			# Soft rounded-rectangle shadow matching a car's footprint
+			var qx: float = maxf(absf(u) - 0.32, 0.0)
+			var qy: float = maxf(absf(v) - 0.44, 0.0)
+			var d: float = sqrt(qx * qx + qy * qy) / 0.58
+			var a: float = pow(clampf(1.0 - d, 0.0, 1.0), 1.8) * 0.68
+			img.set_pixel(x, y, Color(0.0, 0.0, 0.0, a))
+	_contact_shadow_tex = ImageTexture.create_from_image(img)
+	return _contact_shadow_tex
+
+func make_polish_effects() -> void:
+	# 1. Underbody contact shadow quad: grounds the car visually on every quality tier
+	_contact_shadow_mat = StandardMaterial3D.new()
+	_contact_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_contact_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_contact_shadow_mat.albedo_texture = _get_contact_shadow_texture()
+	_contact_shadow_mat.albedo_color = Color(1, 1, 1, 0.85)
+	_contact_shadow_mat.no_depth_test = false
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(1.85, 3.05)
+	quad.material = _contact_shadow_mat
+	_contact_shadow = MeshInstance3D.new()
+	_contact_shadow.name = "ContactShadow"
+	_contact_shadow.mesh = quad
+	_contact_shadow.position = Vector3(0.0, 0.04, 0.02)
+	_contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vehicle_model.add_child(_contact_shadow)
+
+	# 2. Working emissive rear brake light strips (dual lamps on GT/Rally, central FIA rain/ERS light on Formula!)
+	_brake_mat = StandardMaterial3D.new()
+	_brake_mat.albedo_color = Color(0.42, 0.04, 0.04)
+	_brake_mat.roughness = 0.2
+	_brake_mat.emission_enabled = true
+	_brake_mat.emission = Color(1.0, 0.08, 0.04)
+	_brake_mat.emission_energy_multiplier = 0.25
+	var lamp_mesh := BoxMesh.new()
+	lamp_mesh.size = Vector3(0.24, 0.075, 0.05)
+	lamp_mesh.material = _brake_mat
+	_brake_lamps.clear()
+	for sx in [-0.36, 0.36]:
+		var brake_lamp := MeshInstance3D.new()
+		brake_lamp.mesh = lamp_mesh
+		brake_lamp.position = Vector3(sx, 0.40, -0.94)
+		brake_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vehicle_model.add_child(brake_lamp)
+		_brake_lamps.append(brake_lamp)
+	var f1_mesh := BoxMesh.new()
+	f1_mesh.size = Vector3(0.08, 0.13, 0.05)
+	f1_mesh.material = _brake_mat
+	_f1_rain_light = MeshInstance3D.new()
+	_f1_rain_light.mesh = f1_mesh
+	_f1_rain_light.position = Vector3(0.0, 0.28, -1.04)
+	_f1_rain_light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vehicle_model.add_child(_f1_rain_light)
+	_sync_brake_lamp_layout()
+
+	# 3. Soft volumetric headlight beams (visible on dark tracks / blackout event)
+	_headlight_cone_mat = StandardMaterial3D.new()
+	_headlight_cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_headlight_cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_headlight_cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_headlight_cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_headlight_cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_headlight_cone_mat.albedo_color = Color(1.0, 0.95, 0.80, 0.0)
+	var cone_mesh := CylinderMesh.new()
+	cone_mesh.top_radius = 0.10
+	cone_mesh.bottom_radius = 1.05
+	cone_mesh.height = 5.4
+	cone_mesh.radial_segments = 16
+	cone_mesh.cap_top = false
+	cone_mesh.cap_bottom = false
+	cone_mesh.material = _headlight_cone_mat
+	_headlight_cones.clear()
+	for sx in [-0.42, 0.42]:
+		var beam := MeshInstance3D.new()
+		beam.mesh = cone_mesh
+		beam.position = Vector3(sx, 0.42, 3.65)
+		beam.rotation_degrees = Vector3(95.0, 0.0, 0.0)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.visible = false
+		vehicle_model.add_child(beam)
+		_headlight_cones.append(beam)
+
+	# 4. Dynamic exhaust glow light during Nitro / Boost Pad / Mega Boost / Gear-shift backfire
+	_boost_light = OmniLight3D.new()
+	_boost_light.position = Vector3(0.0, 0.35, -1.35)
+	_boost_light.omni_range = 5.5
+	_boost_light.light_energy = 0.0
+	_boost_light.visible = false
+	vehicle_model.add_child(_boost_light)
+
+	# 4. Metallic collision impact sparks
+	if _spark_mesh == null:
+		var smat := StandardMaterial3D.new()
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.vertex_color_use_as_albedo = true
+		smat.emission_enabled = true
+		smat.emission = Color(1.0, 0.72, 0.22)
+		smat.emission_energy_multiplier = 2.6
+		_spark_mesh = BoxMesh.new()
+		_spark_mesh.size = Vector3(0.045, 0.045, 0.22)
+		_spark_mesh.material = smat
+	var sp := ParticleProcessMaterial.new()
+	sp.direction = Vector3(0.0, 0.65, 0.0)
+	sp.spread = 140.0
+	sp.initial_velocity_min = 4.5
+	sp.initial_velocity_max = 10.5
+	sp.gravity = Vector3(0.0, -18.0, 0.0)
+	sp.scale_min = 0.6
+	sp.scale_max = 1.25
+	sp.particle_flag_align_y = true
+	var sg := Gradient.new()
+	sg.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	sg.colors = PackedColorArray([Color(1.0, 0.96, 0.75, 1.0), Color(1.0, 0.56, 0.12, 1.0), Color(0.85, 0.18, 0.02, 0.0)])
+	var sgt := GradientTexture1D.new()
+	sgt.gradient = sg
+	sp.color_ramp = sgt
+	_sparks = GPUParticles3D.new()
+	_sparks.top_level = true
+	_sparks.amount = 18
+	_sparks.lifetime = 0.38
+	_sparks.one_shot = true
+	_sparks.explosiveness = 0.95
+	_sparks.emitting = false
+	_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sparks.process_material = sp
+	_sparks.draw_pass_1 = _spark_mesh
+	_sparks.visibility_aabb = AABB(Vector3(-8, -4, -8), Vector3(16, 10, 16))
+	add_child(_sparks)
+
+func _sync_brake_lamp_layout() -> void:
+	var is_f1: bool = car_index == RaceSettings.FORMULA_CAR_INDEX
+	for lamp in _brake_lamps:
+		if is_instance_valid(lamp):
+			lamp.visible = not is_f1
+	if is_instance_valid(_f1_rain_light):
+		_f1_rain_light.visible = is_f1
+
+func _emit_sparks(world_pos: Vector3) -> void:
+	if _sparks == null:
+		return
+	_sparks.global_position = world_pos + Vector3(0.0, 0.35, 0.0)
+	_sparks.restart()
+
+func effect_polish(delta: float) -> void:
+	# Contact shadow fades smoothly when airborne
+	if _contact_shadow_mat != null:
+		var target_a: float = 0.85 if raycast.is_colliding() else clampf(0.85 - air_time * 1.4, 0.12, 0.85)
+		_contact_shadow_mat.albedo_color.a = lerpf(_contact_shadow_mat.albedo_color.a, target_a, minf(delta * 14.0, 1.0))
+
+	# Working brake lights: bright HDR red under braking, dim red glow at night
+	if _brake_mat != null:
+		var brake_e: float = 3.2 if is_braking() else (0.95 if _night_lights_floor > 0.1 or _headlights_amount > 0.1 else 0.15)
+		_brake_mat.emission_energy_multiplier = lerpf(_brake_mat.emission_energy_multiplier, brake_e, minf(delta * 18.0, 1.0))
+
+	# Volumetric headlight cones appear smoothly on dark tracks & darkness events
+	var hl_level: float = maxf(_night_lights_floor, _headlights_amount)
+	if _headlight_cone_mat != null:
+		var beam_on: bool = hl_level > 0.05
+		_headlight_cone_mat.albedo_color.a = hl_level * 0.075
+		for beam in _headlight_cones:
+			if is_instance_valid(beam):
+				beam.visible = beam_on
+
+	# Gear-shift exhaust backfire pop on high-throttle upshifts
+	var cur_gear: int = get_gear()
+	if cur_gear > _prev_gear and cur_gear >= 2 and input.z > 0.45 and not controls_locked:
+		_backfire_timer = 0.11
+	_prev_gear = cur_gear
+	if _backfire_timer > 0.0:
+		_backfire_timer = maxf(_backfire_timer - delta, 0.0)
+
+	# Exhaust backfire / boost dynamic glow light
+	if _boost_light != null:
+		var nitro_on: bool = nitro_time > 0.0 or pad_time > 0.0
+		var boost_on: bool = nitro_on or (boost_time > 0.0 and input.z > 0.1)
+		var pop_on: bool = _backfire_timer > 0.0
+		_boost_light.visible = boost_on or pop_on
+		if boost_on:
+			_boost_light.light_color = Color(0.28, 0.72, 1.0) if nitro_on else Color(1.0, 0.52, 0.12)
+			var flicker: float = 0.85 + 0.30 * sin(Time.get_ticks_msec() * 0.045)
+			_boost_light.light_energy = (3.4 if nitro_on else 2.2) * flicker
+		elif pop_on:
+			_boost_light.light_color = Color(1.0, 0.58, 0.18)
+			_boost_light.light_energy = 2.6 * (_backfire_timer / 0.11)
 
 # A bomb went off at `from`: throw the car away from it, up in the air and spinning
 func blast(from: Vector3, strength: float) -> void:
