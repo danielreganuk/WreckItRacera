@@ -5,20 +5,23 @@ extends Node3D
 
 @onready var camera: Camera3D = $Camera
 
-const BOOST_FOV_EXTRA: float = 10.0
+const SPEED_FOV_EXTRA: float = 4.5
+const BOOST_FOV_EXTRA: float = 10.5
+const LOOK_AHEAD_MAX: float = 2.6
 
 var base_fov: float
-# Camera shake, in world units; explosions add to it and it settles on its own
+# Camera shake, in world units; explosions and heavy impacts add to it and it settles on its own
 var shake: float = 0.0
+var _look_ahead: Vector3 = Vector3.ZERO
 var _occludable_labels: Array[Label3D] = []
 var _labels_scanned: bool = false
-
-# Functions
 
 func _ready() -> void:
 	base_fov = camera.fov
 
 func add_shake(amount: float) -> void:
+	if not GraphicsSettings.camera_shake:
+		return
 	shake = maxf(shake, amount)
 
 func _scan_labels() -> void:
@@ -41,22 +44,39 @@ func _physics_process(delta: float) -> void:
 	if target == null:
 		return
 
-	# Ease position towards target vehicle position
-	self.position = self.position.lerp(target.get_vehicle_position(), delta * 4)
+	# Subtle velocity look-ahead opens up corners smoothly without fighting the isometric angle
+	var vel := Vector3(target.sphere.linear_velocity.x, 0.0, target.sphere.linear_velocity.z)
+	var desired_ahead: Vector3 = vel * 0.19
+	if desired_ahead.length() > LOOK_AHEAD_MAX:
+		desired_ahead = desired_ahead.normalized() * LOOK_AHEAD_MAX
+	_look_ahead = _look_ahead.lerp(desired_ahead, 1.0 - exp(-delta * 4.5))
 
-	# Zoom camera based on the speed of the vehicle
-	var speed_factor: float = clampf(absf(target.linear_speed), 0.0, 1.0)
-	var target_z: float = remap(speed_factor, 0.0, 1.0, 10.0, 20.0)
-	camera.position.z = lerpf(camera.position.z, target_z, delta * 0.5)
+	# Framerate-independent damped chase follow
+	var desired_pos: Vector3 = target.get_vehicle_position() + _look_ahead
+	self.position = self.position.lerp(desired_pos, 1.0 - exp(-delta * 6.5))
 
-	# Widen the view while boosting or on nitro, for a sense of speed
-	var fov_target: float = base_fov + (BOOST_FOV_EXTRA if target.is_boosting() else 0.0)
-	camera.fov = lerpf(camera.fov, fov_target, delta * 3.0)
+	# Zoom camera based on real ground speed
+	var speed_norm: float = clampf(vel.length() / 13.5, 0.0, 1.35)
+	var target_z: float = lerpf(11.2, 19.6, clampf(speed_norm, 0.0, 1.0))
+	if target.is_boosting():
+		target_z += 1.4
+	camera.position.z = lerpf(camera.position.z, target_z, 1.0 - exp(-delta * 2.2))
 
-	# Shake
-	shake = move_toward(shake, 0.0, delta * 1.2)
-	camera.h_offset = randf_range(-1.0, 1.0) * shake
-	camera.v_offset = randf_range(-1.0, 1.0) * shake
+	# Dynamic speed FOV + energetic boost kick
+	var fov_target: float = base_fov + clampf(speed_norm, 0.0, 1.0) * SPEED_FOV_EXTRA
+	if target.is_boosting():
+		fov_target += BOOST_FOV_EXTRA
+	camera.fov = lerpf(camera.fov, fov_target, 1.0 - exp(-delta * 5.0))
+
+	# Smooth trauma shake decay
+	if GraphicsSettings.camera_shake and shake > 0.001:
+		shake = move_toward(shake, 0.0, delta * 1.65)
+		camera.h_offset = randf_range(-1.0, 1.0) * shake
+		camera.v_offset = randf_range(-1.0, 1.0) * shake
+	else:
+		shake = 0.0
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
 
 	# Keep camera-to-car see-through occlusion updated for bridges, buildings & scenery
 	if camera.current and get_viewport() == get_tree().root:

@@ -212,3 +212,56 @@ static func clank() -> AudioStreamWAV:
 			s[i] = (ring * exp(-t * 11.0) + randf_range(-1.0, 1.0) * exp(-t * 60.0)) * minf(t / 0.002, 1.0)
 		_cache["clank"] = to_wav(s)
 	return _cache["clank"]
+
+# Subtle, crisp motorsport UI sound effects
+static func ui_hover() -> AudioStreamWAV:
+	if not _cache.has("ui_hover"):
+		var n: int = int(RATE * 0.028)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			var t: float = float(i) / RATE
+			var env: float = minf(t / 0.002, 1.0) * exp(-t * 155.0)
+			s[i] = (sin(TAU * 1480.0 * t) * 0.65 + sin(TAU * 2220.0 * t) * 0.35) * env
+		_cache["ui_hover"] = to_wav(s)
+	return _cache["ui_hover"]
+
+static func ui_click() -> AudioStreamWAV:
+	if not _cache.has("ui_click"):
+		var n: int = int(RATE * 0.045)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			var t: float = float(i) / RATE
+			var env: float = minf(t / 0.0015, 1.0) * exp(-t * 95.0)
+			var f: float = lerpf(980.0, 1340.0, minf(t / 0.02, 1.0))
+			s[i] = (sin(TAU * f * t) * 0.75 + sin(TAU * f * 2.0 * t) * 0.25) * env
+		_cache["ui_click"] = to_wav(s)
+	return _cache["ui_click"]
+
+static func ui_confirm() -> AudioStreamWAV:
+	if not _cache.has("ui_confirm"):
+		var n: int = int(RATE * 0.14)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			var t: float = float(i) / RATE
+			var note: float = 880.0 if t < 0.045 else 1318.5
+			var dt: float = t if t < 0.045 else t - 0.045
+			var env: float = minf(dt / 0.003, 1.0) * exp(-dt * 28.0)
+			s[i] = (sin(TAU * note * t) * 0.8 + sin(TAU * note * 1.5 * t) * 0.25) * env
+		_cache["ui_confirm"] = to_wav(s)
+	return _cache["ui_confirm"]
+
+static func ui_back() -> AudioStreamWAV:
+	if not _cache.has("ui_back"):
+		var n: int = int(RATE * 0.08)
+		var s := PackedFloat32Array()
+		s.resize(n)
+		for i in n:
+			var t: float = float(i) / RATE
+			var f: float = lerpf(780.0, 520.0, minf(t / 0.06, 1.0))
+			var env: float = minf(t / 0.002, 1.0) * exp(-t * 48.0)
+			s[i] = sin(TAU * f * t) * env
+		_cache["ui_back"] = to_wav(s)
+	return _cache["ui_back"]
