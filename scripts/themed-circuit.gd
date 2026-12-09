@@ -61,28 +61,10 @@ func _ready() -> void:
 
 func apply_environment() -> void:
 	var env_cfg: Dictionary = theme_cfg.get("env", {})
-	if env_cfg.is_empty():
-		return
 	var root := get_parent()
 	if root == null:
 		return
-	var we := root.get_node_or_null("Environment") as WorldEnvironment
-	if we != null and we.environment != null:
-		var env := we.environment.duplicate() as Environment
-		env.background_mode = Environment.BG_COLOR
-		env.background_color = env_cfg.get("bg", env.background_color)
-		env.ambient_light_color = env_cfg.get("ambient", env.ambient_light_color)
-		env.ambient_light_energy = float(env_cfg.get("ambient_energy", 1.0))
-		env.glow_strength = float(env_cfg.get("glow", 1.25))
-		we.environment = env
-	var sun := root.get_node_or_null("Sun") as DirectionalLight3D
-	if sun != null:
-		sun.light_color = env_cfg.get("sun_color", Color.WHITE)
-		sun.light_energy = float(env_cfg.get("sun_energy", 1.0))
-		sun.directional_shadow_max_distance = 60.0
-	var cam := root.get_node_or_null("View/Camera") as Camera3D
-	if cam != null:
-		cam.far = 190.0
+	GraphicsSettings.apply_to_scene(root, env_cfg, theme_id)
 
 func add_glow_box(xform: Transform3D, size: Vector3, colour: Color) -> void:
 	add_box(glow_st, xform, size, colour)
