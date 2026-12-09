@@ -56,6 +56,8 @@ var minimap_title: Label
 var minimap_mode_badge: Label
 var speed_cluster: SpeedCluster
 var speed_lines: SpeedLines
+var vignette_rect: ColorRect
+var _vignette_mat: ShaderMaterial
 var fps_badge: PanelContainer
 var fps_label: Label
 
@@ -432,6 +434,7 @@ class Minimap extends Control:
 					draw_line(pos + dir * 2.0, pos + dir * 7.0, Color.WHITE, 1.8, true)
 
 func _ready() -> void:
+	build_vignette()
 	build_speed_lines()
 	build_position()
 	build_gantry()
@@ -444,6 +447,29 @@ func _ready() -> void:
 	build_event_panel()
 	build_wrong_way()
 	build_fuel()
+
+func build_vignette() -> void:
+	var sh := Shader.new()
+	sh.code = """shader_type canvas_item;
+uniform float vignette_strength = 0.30;
+uniform float boost_amount = 0.0;
+uniform vec3 boost_color : source_color = vec3(0.24, 0.85, 1.0);
+void fragment() {
+	vec2 uv = UV - vec2(0.5);
+	float dist = length(uv * vec2(1.15, 1.0));
+	float vig = smoothstep(0.46, 0.92, dist);
+	vec3 col = mix(vec3(0.01, 0.015, 0.03), boost_color, boost_amount * 0.42);
+	float alpha = clamp(vig * (vignette_strength + boost_amount * 0.16), 0.0, 0.55);
+	COLOR = vec4(col, alpha);
+}
+"""
+	_vignette_mat = ShaderMaterial.new()
+	_vignette_mat.shader = sh
+	vignette_rect = ColorRect.new()
+	vignette_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette_rect.material = _vignette_mat
+	add_child(vignette_rect)
 
 func build_speed_lines() -> void:
 	speed_lines = SpeedLines.new()
@@ -470,6 +496,10 @@ func set_telemetry(speed_kmh: float, gear: int, rpm_ratio: float, boost_ratio: f
 		if boosting:
 			line_amt = maxf(line_amt, 0.85 if is_nitro else 0.65)
 		speed_lines.set_state(line_amt, is_nitro)
+	if _vignette_mat != null:
+		var b_amt: float = (0.85 if is_nitro else 0.55) if boosting else clampf((speed_kmh - 210.0) / 160.0, 0.0, 0.25)
+		_vignette_mat.set_shader_parameter("boost_amount", b_amt)
+		_vignette_mat.set_shader_parameter("boost_color", Color(0.24, 0.86, 1.0) if is_nitro else Color(1.0, 0.72, 0.18))
 
 func build_fps_badge() -> void:
 	fps_badge = PanelContainer.new()

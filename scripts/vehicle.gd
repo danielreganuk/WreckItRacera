@@ -243,8 +243,12 @@ var _contact_shadow_mat: StandardMaterial3D = null
 var _brake_mat: StandardMaterial3D = null
 var _brake_lamps: Array[MeshInstance3D] = []
 var _f1_rain_light: MeshInstance3D = null
+var _headlight_cones: Array[MeshInstance3D] = []
+var _headlight_cone_mat: StandardMaterial3D = null
 var _boost_light: OmniLight3D = null
 var _sparks: GPUParticles3D = null
+var _prev_gear: int = 1
+var _backfire_timer: float = 0.0
 var _has_ramps_checked: bool = false
 var _has_ramps: bool = false
 var _night_lights_floor: float = 0.0
@@ -309,8 +313,8 @@ func set_render_layer(node: Node) -> void:
 # Paint the body and set the race number on both doors
 
 func apply_livery() -> void:
+	var model := vehicle_model.get_node_or_null("Model") as Node3D
 	if car_index == RaceSettings.FORMULA_CAR_INDEX:
-		var model := vehicle_model.get_node_or_null("Model") as Node3D
 		if model != null:
 			var livery_idx: int = formula_livery if formula_livery >= 0 else RaceSettings.formula_livery
 			var livery: Dictionary = RaceSettings.formula_livery_info(livery_idx)
@@ -318,10 +322,63 @@ func apply_livery() -> void:
 			paint_material = apply_formula_livery(model, livery_idx)
 	elif vehicle_body != null:
 		paint_material = apply_paint_to_body(vehicle_body, paint_color)
+	if model != null:
+		enhance_model_materials(model)
 	for side in ["NumberLeft", "NumberRight"]:
 		var label := get_node_or_null("Container/RallyKit/" + side) as Label3D
 		if label != null:
 			label.text = car_number
+
+# Upgrades glass, chrome, rims, rubber & clearcoat ONCE on each shared car mesh (skipping livery-overridden surfaces)
+static func enhance_model_materials(model: Node3D) -> void:
+	for child in model.get_children():
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			if mi.mesh != null:
+				var is_wheel: bool = mi.name.begins_with("wheel")
+				var is_body: bool = mi.name == "body"
+				for s in mi.mesh.get_surface_count():
+					if mi.get_surface_override_material(s) != null:
+						continue
+					var base := mi.mesh.surface_get_material(s) as StandardMaterial3D
+					if base == null or base.has_meta("_enhanced"):
+						continue
+					var n := base.resource_name.to_lower()
+					# Leave per-car livery surfaces untouched for apply_paint_to_body / apply_formula_livery
+					if is_body and (s == 0 or n == "paint" or n == "accent" or n == "helmet"):
+						continue
+					if is_wheel and (n == "tyre_ring" or n == "rim"):
+						continue
+					var mat := base.duplicate() as StandardMaterial3D
+					mat.set_meta("_enhanced", true)
+					if n.contains("glass") or n.contains("window") or n.contains("windscreen") or n.contains("visor"):
+						mat.albedo_color = mat.albedo_color.darkened(0.18)
+						mat.roughness = 0.05
+						mat.metallic = 0.28
+						mat.metallic_specular = 0.92
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 1.0
+						mat.clearcoat_roughness = 0.02
+					elif n.contains("chrome") or n.contains("rim") or n.contains("metal") or n.contains("exhaust") or n.contains("silver") or n.contains("alloy") or n.contains("gold"):
+						mat.metallic = maxf(mat.metallic, 0.84)
+						mat.roughness = minf(mat.roughness, 0.20)
+						mat.metallic_specular = 0.85
+					elif n.contains("tyre") or n.contains("tire") or n.contains("rubber") or (is_wheel and mat.albedo_color.get_luminance() < 0.16):
+						mat.roughness = 0.88
+						mat.metallic = 0.0
+						mat.metallic_specular = 0.22
+					elif n.contains("lamp") or n.contains("headlight") or n.contains("tail") or n.contains("light") or n.contains("brake"):
+						mat.roughness = 0.14
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.9
+					elif not is_wheel and mat.albedo_color.get_luminance() > 0.08:
+						mat.roughness = minf(mat.roughness, 0.36)
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.65
+						mat.clearcoat_roughness = 0.09
+					mi.mesh.surface_set_material(s, mat)
+		if child is Node3D:
+			enhance_model_materials(child as Node3D)
 
 static func apply_paint_to_body(body: MeshInstance3D, color: Color) -> StandardMaterial3D:
 	var source := body.get_active_material(0) as StandardMaterial3D
@@ -460,6 +517,7 @@ static func build_showcase_car(index: int, number_text: String = "1", livery_ind
 		var body := model.get_node_or_null("body") as MeshInstance3D
 		if body != null:
 			apply_paint_to_body(body, spec["paint"])
+	enhance_model_materials(model)
 	var kit := preload("res://scenes/rally-kit.tscn").instantiate() as Node3D
 	kit.name = "RallyKit"
 	kit.scale = Vector3.ONE * 0.72
@@ -1623,7 +1681,34 @@ func make_polish_effects() -> void:
 	vehicle_model.add_child(_f1_rain_light)
 	_sync_brake_lamp_layout()
 
-	# 3. Dynamic exhaust glow light during Nitro / Boost Pad / Mega Boost
+	# 3. Soft volumetric headlight beams (visible on dark tracks / blackout event)
+	_headlight_cone_mat = StandardMaterial3D.new()
+	_headlight_cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_headlight_cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_headlight_cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_headlight_cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_headlight_cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_headlight_cone_mat.albedo_color = Color(1.0, 0.95, 0.80, 0.0)
+	var cone_mesh := CylinderMesh.new()
+	cone_mesh.top_radius = 0.10
+	cone_mesh.bottom_radius = 1.05
+	cone_mesh.height = 5.4
+	cone_mesh.radial_segments = 16
+	cone_mesh.cap_top = false
+	cone_mesh.cap_bottom = false
+	cone_mesh.material = _headlight_cone_mat
+	_headlight_cones.clear()
+	for sx in [-0.42, 0.42]:
+		var beam := MeshInstance3D.new()
+		beam.mesh = cone_mesh
+		beam.position = Vector3(sx, 0.42, 3.65)
+		beam.rotation_degrees = Vector3(95.0, 0.0, 0.0)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.visible = false
+		vehicle_model.add_child(beam)
+		_headlight_cones.append(beam)
+
+	# 4. Dynamic exhaust glow light during Nitro / Boost Pad / Mega Boost / Gear-shift backfire
 	_boost_light = OmniLight3D.new()
 	_boost_light.position = Vector3(0.0, 0.35, -1.35)
 	_boost_light.omni_range = 5.5
@@ -1695,15 +1780,36 @@ func effect_polish(delta: float) -> void:
 		var brake_e: float = 3.2 if is_braking() else (0.95 if _night_lights_floor > 0.1 or _headlights_amount > 0.1 else 0.15)
 		_brake_mat.emission_energy_multiplier = lerpf(_brake_mat.emission_energy_multiplier, brake_e, minf(delta * 18.0, 1.0))
 
-	# Exhaust backfire dynamic glow light
+	# Volumetric headlight cones appear smoothly on dark tracks & darkness events
+	var hl_level: float = maxf(_night_lights_floor, _headlights_amount)
+	if _headlight_cone_mat != null:
+		var beam_on: bool = hl_level > 0.05
+		_headlight_cone_mat.albedo_color.a = hl_level * 0.075
+		for beam in _headlight_cones:
+			if is_instance_valid(beam):
+				beam.visible = beam_on
+
+	# Gear-shift exhaust backfire pop on high-throttle upshifts
+	var cur_gear: int = get_gear()
+	if cur_gear > _prev_gear and cur_gear >= 2 and input.z > 0.45 and not controls_locked:
+		_backfire_timer = 0.11
+	_prev_gear = cur_gear
+	if _backfire_timer > 0.0:
+		_backfire_timer = maxf(_backfire_timer - delta, 0.0)
+
+	# Exhaust backfire / boost dynamic glow light
 	if _boost_light != null:
 		var nitro_on: bool = nitro_time > 0.0 or pad_time > 0.0
 		var boost_on: bool = nitro_on or (boost_time > 0.0 and input.z > 0.1)
-		_boost_light.visible = boost_on
+		var pop_on: bool = _backfire_timer > 0.0
+		_boost_light.visible = boost_on or pop_on
 		if boost_on:
 			_boost_light.light_color = Color(0.28, 0.72, 1.0) if nitro_on else Color(1.0, 0.52, 0.12)
 			var flicker: float = 0.85 + 0.30 * sin(Time.get_ticks_msec() * 0.045)
 			_boost_light.light_energy = (3.4 if nitro_on else 2.2) * flicker
+		elif pop_on:
+			_boost_light.light_color = Color(1.0, 0.58, 0.18)
+			_boost_light.light_energy = 2.6 * (_backfire_timer / 0.11)
 
 # A bomb went off at `from`: throw the car away from it, up in the air and spinning
 func blast(from: Vector3, strength: float) -> void:
