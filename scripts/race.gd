@@ -74,6 +74,7 @@ func _ready() -> void:
 	var circuit := get_node_or_null("Track") as CircuitBuilder
 	if not (circuit is ThemedCircuit):
 		GraphicsSettings.apply_to_scene(self)
+		AmbientWeather.attach_to(self, "")
 	lap_limit = 1 if sprint != null else RaceSettings.laps
 
 	# Capture track waypoints, driving line, and default scene slots before adjusting the AI grid

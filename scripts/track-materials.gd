@@ -12,6 +12,9 @@ static var _structure_shader: Shader
 static var _glow_shader: Shader
 static var _pad_shader: Shader
 static var _water_shader: Shader
+static var _lava_shader: Shader
+static var _planet_shader: Shader
+static var _planet_ring_shader: Shader
 
 # Active ShaderMaterials in the current scene (WeakRefs to avoid leaks across scene changes)
 static var _active_materials: Array[WeakRef] = []
@@ -302,16 +305,24 @@ void fragment() {
 				emis += line_color * edge_line * 1.45 + accent_color * center_dash * 1.15;
 				bump_h -= panel * 0.55;
 			} else if (theme_mode == 4) {
-				// NEON TOKYO: rain-slick midnight expressway with reflective puddles & glowing lanes
-				float puddle = smoothstep(0.46, 0.70, macro * 0.75 + micro * 0.25);
-				rough = mix(0.42, 0.09, puddle);
-				spec = mix(0.44, 0.85, puddle);
-				coat = puddle * 0.85;
-				col *= mix(1.0, 0.76, puddle);
-				bump_h *= (1.0 - puddle * 0.78);
+				// NEON TOKYO: rain-slick midnight expressway with animated raindrop ripples & SSR puddles
+				float puddle = smoothstep(0.44, 0.68, macro * 0.75 + micro * 0.25);
+				// Expanding concentric raindrop ripples across wet asphalt puddles
+				vec2 rcell = floor(wp * 0.75);
+				vec2 rf = fract(wp * 0.75) - 0.5;
+				float rseed = hash21(rcell);
+				float rphase = fract(TIME * (0.85 + rseed * 0.55) + rseed * 6.28);
+				float rdist = length(rf - (vec2(hash21(rcell + 3.1), hash21(rcell + 7.4)) - 0.5) * 0.45);
+				float ring = sin((rdist - rphase * 0.42) * 38.0) * exp(-abs(rdist - rphase * 0.42) * 18.0) * (1.0 - rphase);
+				float ripple = ring * puddle * micro_vis;
+				rough = mix(0.42, 0.07, puddle);
+				spec = mix(0.46, 0.92, puddle);
+				coat = puddle * 0.95;
+				col *= mix(1.0, 0.74, puddle);
+				bump_h = bump_h * (1.0 - puddle * 0.80) + ripple * 0.45;
 				col = mix(col, line_color, edge_line * 0.88 * line_wear);
 				col = mix(col, accent_color, center_dash * 0.92 * line_wear);
-				emis += accent_color * center_dash * 1.10 + line_color * edge_line * 0.65;
+				emis += accent_color * center_dash * 1.25 + line_color * edge_line * 0.72;
 			} else if (theme_mode == 2) {
 				// TESCO CAR PARK: UK tarmac with rainwater damp patches & crisp painted lines
 				float damp = smoothstep(0.54, 0.80, macro);
@@ -389,16 +400,25 @@ void fragment() {
 		coat = puddle * 0.75;
 	}
 
-	float bump_strength = (theme_mode == 2 ? mix(0.18, 0.06, smoothstep(0.96, 1.15, u_lat)) : 0.38) * (0.35 + 0.65 * micro_vis);
+	// Natural shoulder dirt/grit transition where road meets verge
+	float verge_blend = smoothstep(0.95, 1.05, u_lat) * (1.0 - smoothstep(1.06, 1.24, u_lat));
+	if (verge_blend > 0.01 && theme_mode != 1) {
+		float edge_grit = (micro - 0.5) * 0.16;
+		col *= (0.90 + edge_grit * verge_blend);
+		rough = mix(rough, 0.90, verge_blend * 0.6);
+	}
+
+	float spec_aa = clamp(sqrt(footprint) * 0.34, 0.0, 0.28);
+	float bump_strength = (theme_mode == 2 ? mix(0.18, 0.06, smoothstep(0.96, 1.15, u_lat)) : 0.42) * (0.35 + 0.65 * micro_vis);
 	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, bump_strength);
 	NORMAL = normalize((VIEW_MATRIX * vec4(surf_grad, 0.0)).xyz);
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
-	ROUGHNESS = clamp(rough, 0.08, 1.0);
+	ROUGHNESS = clamp(max(rough, spec_aa), 0.06, 1.0);
 	SPECULAR = spec;
 	METALLIC = metal;
 	CLEARCOAT = coat;
-	CLEARCOAT_ROUGHNESS = 0.12;
+	CLEARCOAT_ROUGHNESS = 0.09 + spec_aa * 0.25;
 	EMISSION = emis;
 }
 """
@@ -721,16 +741,19 @@ void fragment() {
 		rough = 0.78;
 	}
 
-	// Ground contact ambient occlusion gradient
-	float ao = smoothstep(-0.25, 1.5, v_world_pos.y);
-	col *= mix(0.80, 1.0, ao);
+	// Ground contact ambient occlusion gradient + subtle beveled edge catchlight
+	float ao = smoothstep(-0.25, 1.65, v_world_pos.y);
+	col *= mix(0.76, 1.0, ao);
+	float edge_curv = clamp(length(fwidth(v_world_norm)) * 1.8, 0.0, 1.0) * detail;
+	col += col * edge_curv * 0.18 + vec3(0.025) * edge_curv * up_face;
 
-	float b_str = (theme_mode == 2 ? 0.06 : 0.32) * (0.35 + 0.65 * detail);
+	float spec_aa = clamp(sqrt(length(fwidth(tuv))) * 0.30, 0.0, 0.24);
+	float b_str = (theme_mode == 2 ? 0.06 : 0.34) * (0.35 + 0.65 * detail);
 	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, bump_h, b_str);
 	NORMAL = normalize((VIEW_MATRIX * vec4(surf_grad, 0.0)).xyz);
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
-	ROUGHNESS = clamp(rough, 0.12, 1.0);
+	ROUGHNESS = clamp(max(rough - edge_curv * 0.10, spec_aa), 0.10, 1.0);
 	METALLIC = metal;
 	CLEARCOAT = coat;
 	CLEARCOAT_ROUGHNESS = 0.08;
@@ -929,3 +952,132 @@ static func water_material(color: Color = Color(0.24, 0.56, 0.82, 0.78)) -> Shad
 	mat.shader = _get_water_shader()
 	mat.set_shader_parameter("water_color", color)
 	return _put_cached(key, _register(mat))
+
+static func _get_lava_shader() -> Shader:
+	if _lava_shader != null:
+		return _lava_shader
+	var s := Shader.new()
+	s.code = """shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+
+uniform bool occlusion_enabled = false;
+uniform vec3 cam_pos = vec3(0.0);
+uniform vec3 car_pos = vec3(0.0);
+
+varying vec3 v_world_pos;
+varying vec3 v_world_norm;
+""" + _COMMON_GLSL + """
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+void fragment() {
+	if (should_occlude_discard(v_world_pos, FRAGCOORD.xy, occlusion_enabled, cam_pos, car_pos, 4.4, -0.5)) {
+		discard;
+	}
+	vec2 wp = v_world_pos.xz;
+	vec2 flow = vec2(TIME * 0.14, -TIME * 0.09);
+	float n1 = fbm3(wp * 0.24 + flow);
+	float n2 = fbm3(wp * 0.52 - flow * 1.3 + vec2(n1 * 2.2));
+	float heat = smoothstep(0.30, 0.78, n2);
+	float core = smoothstep(0.62, 0.90, n2);
+	float pulse = 0.88 + 0.12 * sin(TIME * 2.8 + n1 * 8.0);
+
+	vec3 crust = vec3(0.09, 0.05, 0.05);
+	vec3 molten = mix(vec3(0.95, 0.18, 0.02), vec3(1.0, 0.62, 0.08), heat);
+	vec3 white_hot = vec3(1.0, 0.96, 0.62);
+	vec3 col = mix(crust, molten, heat);
+	col = mix(col, white_hot, core * 0.75);
+
+	vec3 surf_grad = perturb_world_normal(v_world_pos, v_world_norm, (1.0 - heat) * 0.9 + n1 * 0.3, 0.45);
+	NORMAL = normalize((VIEW_MATRIX * vec4(surf_grad, 0.0)).xyz);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.88, 0.20, heat);
+	EMISSION = (molten * heat * 2.1 + white_hot * core * 2.6) * pulse;
+}
+"""
+	_lava_shader = s
+	return s
+
+static func lava_material() -> ShaderMaterial:
+	var key := "lava|default"
+	var cached := _get_cached(key)
+	if cached != null:
+		return cached
+	var mat := ShaderMaterial.new()
+	mat.shader = _get_lava_shader()
+	return _put_cached(key, _register(mat))
+
+static func planet_material() -> ShaderMaterial:
+	var key := "space|planet"
+	var cached := _get_cached(key)
+	if cached != null:
+		return cached
+	if _planet_shader == null:
+		var s := Shader.new()
+		s.code = """shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+
+varying vec3 v_local_pos;
+varying vec3 v_world_norm;
+varying vec3 v_world_pos;
+""" + _COMMON_GLSL + """
+
+void vertex() {
+	v_local_pos = normalize(VERTEX);
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+void fragment() {
+	vec3 p = normalize(v_local_pos);
+	float lat = p.y * 6.5 + fbm3(vec2(atan(p.z, p.x) * 1.4 + TIME * 0.015, p.y * 3.8)) * 1.65;
+	float bands = sin(lat * 3.2) * 0.5 + 0.5;
+	float storm = smoothstep(0.62, 0.85, fbm3(vec2(atan(p.z, p.x) * 2.4, p.y * 5.2)));
+	vec3 col = mix(vec3(0.26, 0.16, 0.58), vec3(0.62, 0.36, 0.88), bands);
+	col = mix(col, vec3(0.24, 0.82, 0.98), storm * 0.55);
+
+	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	float rim = pow(1.0 - max(dot(view_dir, v_world_norm), 0.0), 2.8);
+	ALBEDO = col;
+	ROUGHNESS = 0.72;
+	EMISSION = col * 0.42 + vec3(0.25, 0.88, 1.0) * rim * 1.45;
+}
+"""
+		_planet_shader = s
+	var mat := ShaderMaterial.new()
+	mat.shader = _planet_shader
+	return _put_cached(key, mat)
+
+static func planet_ring_material() -> ShaderMaterial:
+	var key := "space|planet_ring"
+	var cached := _get_cached(key)
+	if cached != null:
+		return cached
+	if _planet_ring_shader == null:
+		var s := Shader.new()
+		s.code = """shader_type spatial;
+render_mode blend_mix, cull_disabled, unshaded;
+
+varying float v_rad;
+
+void vertex() {
+	v_rad = length(VERTEX.xz);
+}
+
+void fragment() {
+	float t = clamp((v_rad - 29.0) / 11.0, 0.0, 1.0);
+	float bands = 0.55 + 0.45 * sin(t * 42.0) * cos(t * 17.0);
+	float gap = smoothstep(0.04, 0.09, abs(t - 0.56));
+	vec3 col = mix(vec3(0.18, 0.88, 1.0), vec3(0.84, 0.46, 1.0), t);
+	float edge_fade = smoothstep(0.0, 0.14, t) * smoothstep(1.0, 0.86, t);
+	ALBEDO = col * (1.15 + bands * 0.55);
+	ALPHA = clamp(bands * gap * edge_fade * 0.78, 0.0, 0.85);
+}
+"""
+		_planet_ring_shader = s
+	var mat := ShaderMaterial.new()
+	mat.shader = _planet_ring_shader
+	return _put_cached(key, mat)

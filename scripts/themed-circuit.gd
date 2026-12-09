@@ -65,6 +65,7 @@ func apply_environment() -> void:
 	if root == null:
 		return
 	GraphicsSettings.apply_to_scene(root, env_cfg, theme_id)
+	AmbientWeather.attach_to(root, theme_id)
 
 func add_glow_box(xform: Transform3D, size: Vector3, colour: Color) -> void:
 	add_box(glow_st, xform, size, colour)
@@ -270,13 +271,11 @@ func build_space_landmarks(st: SurfaceTool) -> void:
 	var psphere := SphereMesh.new()
 	psphere.radius = 24.0
 	psphere.height = 48.0
-	var pmat := StandardMaterial3D.new()
-	pmat.albedo_color = Color(0.45, 0.32, 0.82)
-	pmat.emission_enabled = true
-	pmat.emission = Color(0.32, 0.18, 0.65)
-	pmat.emission_energy_multiplier = 0.75
-	psphere.material = pmat
+	psphere.radial_segments = 48
+	psphere.rings = 24
+	psphere.material = TrackMaterials.planet_material()
 	planet.mesh = psphere
+	planet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	planet.position = planet_pos
 	add_child(planet)
 
@@ -284,16 +283,12 @@ func build_space_landmarks(st: SurfaceTool) -> void:
 	var rmesh := TorusMesh.new()
 	rmesh.inner_radius = 29.0
 	rmesh.outer_radius = 40.0
-	rmesh.rings = 48
-	rmesh.ring_segments = 10
-	var rmat := StandardMaterial3D.new()
-	rmat.albedo_color = Color(0.24, 0.88, 1.0)
-	rmat.emission_enabled = true
-	rmat.emission = Color(0.18, 0.80, 1.0)
-	rmat.emission_energy_multiplier = 0.9
-	rmesh.material = rmat
+	rmesh.rings = 64
+	rmesh.ring_segments = 12
+	rmesh.material = TrackMaterials.planet_ring_material()
 	ring.mesh = rmesh
-	ring.scale = Vector3(1.0, 0.12, 1.0)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.scale = Vector3(1.0, 0.08, 1.0)
 	ring.rotation_degrees = Vector3(24.0, 18.0, -16.0)
 	planet.add_child(ring)
 
@@ -309,8 +304,14 @@ func build_space_landmarks(st: SurfaceTool) -> void:
 	mmat.emission_energy_multiplier = 0.45
 	msphere.material = mmat
 	moon.mesh = msphere
+	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	moon.position = Vector3(c.x + 115.0, 26.0, c.y - 80.0)
 	add_child(moon)
+
+	# Subtle electric-cyan orbital beacon light pools along the track
+	for t_l in [0.0, 0.25, 0.50, 0.75]:
+		var idx: int = index_at_t(t_l)
+		_add_accent_light(path[idx] + Vector3(0, VISUAL_Y + heights[idx] + 4.8, 0), Color(0.22, 0.88, 1.0), 1.8, 22.0)
 
 # ==============================================================================
 # 2. TESCO CAR PARK — BRITISH SUPERSTORE & MULTI-STOREY RAMP
@@ -529,17 +530,21 @@ func add_tesco_lorry(st: SurfaceTool, pos: Vector3, yaw: float) -> void:
 # 3. VOLCANO — MAGMA CALDERA
 # ==============================================================================
 func build_volcano_landmarks(st: SurfaceTool) -> void:
-	# Glowing molten lava pools flanking the caldera
+	# Animated flowing molten lava pools flanking the caldera
 	var c := bounds.get_center()
+	var lava_st := SurfaceTool.new()
+	lava_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_lava: bool = false
 	var lava_spots: Array[Vector3] = [
-		Vector3(c.x + 42.0, VISUAL_Y + 0.01, c.y + 8.0),
-		Vector3(c.x - 16.0, VISUAL_Y + 0.01, c.y + 22.0),
-		Vector3(c.x + 12.0, VISUAL_Y + 0.01, c.y - 34.0),
+		Vector3(c.x + 42.0, VISUAL_Y + 0.03, c.y + 8.0),
+		Vector3(c.x - 16.0, VISUAL_Y + 0.03, c.y + 22.0),
+		Vector3(c.x + 12.0, VISUAL_Y + 0.03, c.y - 34.0),
 	]
 	for spot in lava_spots:
 		if min_clearance_2d(spot, 2) > 6.0:
-			add_glow_box(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), spot), Vector3(14.0, 0.08, 12.0), Color(1.0, 0.36, 0.04))
-			add_glow_box(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), spot + Vector3(0, 0.04, 0)), Vector3(7.0, 0.06, 6.0), Color(1.0, 0.76, 0.14))
+			add_box(lava_st, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), spot), Vector3(16.0, 0.08, 14.0), Color(1.0, 0.45, 0.08))
+			has_lava = true
+			_add_accent_light(spot + Vector3(0, 3.2, 0), Color(1.0, 0.36, 0.06), 2.4, 24.0)
 
 	# Three colossal smoking volcano cones ringing the outer horizon
 	var cones: Array = [
@@ -550,7 +555,13 @@ func build_volcano_landmarks(st: SurfaceTool) -> void:
 	for vc in cones:
 		var pos: Vector3 = vc[0]
 		add_cone(st, pos, float(vc[1]), float(vc[2]), float(vc[3]), 11, Color(0.18, 0.13, 0.14))
-		add_glow_box(Transform3D(Basis(), pos + Vector3(0, float(vc[3]) - 0.6, 0)), Vector3(float(vc[2]) * 1.4, 1.2, float(vc[2]) * 1.4), Color(1.0, 0.38, 0.05))
+		add_box(lava_st, Transform3D(Basis(), pos + Vector3(0, float(vc[3]) - 0.5, 0)), Vector3(float(vc[2]) * 1.45, 1.0, float(vc[2]) * 1.45), Color(1.0, 0.42, 0.05))
+		has_lava = true
+
+	if has_lava:
+		lava_st.generate_normals()
+		var lava_mesh := add_mesh("VolcanoLava", lava_st, TrackMaterials.lava_material())
+		lava_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 # ==============================================================================
 # 4. NEON TOKYO — CYBERPUNK EXPRESSWAY
@@ -595,6 +606,12 @@ func build_neon_landmarks(st: SurfaceTool) -> void:
 		var lbl := make_label(str(entry[1]), 82, 0.0095, entry[2])
 		lbl.transform = Transform3D(Basis.looking_at(-f, Vector3.UP), top + f * 0.16)
 		add_child(lbl)
+		# Cast live colored neon gantry glow onto wet asphalt puddles & passing car hoods
+		_add_accent_light(top - Vector3(0, 1.4, 0), entry[2], 2.8, 22.0)
+
+	# Extra atmospheric cyber-neon light pools at start line & mid-circuit
+	_add_accent_light(path[finish_index] + Vector3(0, VISUAL_Y + 4.4, 0), Color(0.14, 0.92, 1.0), 2.4, 22.0)
+	_add_accent_light(path[index_at_t(0.54)] + Vector3(0, VISUAL_Y + heights[index_at_t(0.54)] + 4.4, 0), Color(1.0, 0.18, 0.68), 2.4, 22.0)
 
 # ==============================================================================
 # 5. EGYPT — PHARAOH'S DUNES
@@ -618,10 +635,18 @@ func build_egypt_landmarks(st: SurfaceTool) -> void:
 	# Turquoise Nile Oasis pool flanking the ford under the aqueduct bridge
 	if not fords_t.is_empty():
 		var fi: int = index_at_t(float(fords_t[0]["t"]))
+		var oasis_st := SurfaceTool.new()
+		oasis_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var has_oasis: bool = false
 		for side in [-1.0, 1.0]:
 			var pool_p: Vector3 = path[fi] + rights[fi] * side * (half_width(fi, side) + 8.5)
 			if min_clearance_2d(pool_p, 2) > 4.0:
-				add_box(st, Transform3D(Basis(Vector3.UP, 0.3), Vector3(pool_p.x, VISUAL_Y + 0.03, pool_p.z)), Vector3(11.0, 0.06, 14.0), Color(0.14, 0.72, 0.76))
+				add_box(oasis_st, Transform3D(Basis(Vector3.UP, 0.3), Vector3(pool_p.x, VISUAL_Y + 0.03, pool_p.z)), Vector3(11.0, 0.06, 14.0), Color(0.14, 0.72, 0.76))
+				has_oasis = true
+		if has_oasis:
+			oasis_st.generate_normals()
+			var oasis_mesh := add_mesh("EgyptOasis", oasis_st, TrackMaterials.water_material(Color(0.14, 0.72, 0.76, 0.88)))
+			oasis_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 # ==============================================================================
 # 6. CANDY KINGDOM — SUGAR RUSH
@@ -1002,11 +1027,7 @@ func build_brazil_landmarks(st: SurfaceTool) -> void:
 	add_f1_grandstand(st, 0.18, 1.0, 26, Color(0.0, 0.50, 0.24), torcida)
 	add_f1_grandstand(st, 0.92, 1.0, 28, Color(0.06, 0.24, 0.62), torcida)
 
-	# Twin Reservoirs ("Interlagos" = Between the Lakes) framing the outer horizon
-	var lake_mat := StandardMaterial3D.new()
-	lake_mat.albedo_color = Color(0.12, 0.44, 0.76, 0.92)
-	lake_mat.roughness = 0.08
-	lake_mat.metallic_specular = 0.85
+	# Twin Reservoirs ("Interlagos" = Between the Lakes) framing the outer horizon with animated water
 	var lake_st := SurfaceTool.new()
 	lake_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for lake in [
@@ -1015,7 +1036,8 @@ func build_brazil_landmarks(st: SurfaceTool) -> void:
 	]:
 		add_box(lake_st, Transform3D(Basis(), lake["pos"]), lake["size"], Color(0.14, 0.48, 0.80))
 	lake_st.generate_normals()
-	add_mesh("InterlagosLakes", lake_st, lake_mat)
+	var lake_mesh := add_mesh("InterlagosLakes", lake_st, TrackMaterials.water_material(Color(0.12, 0.46, 0.78, 0.90)))
+	lake_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Distant São Paulo skyline high-rise apartment towers overlooking the circuit hills
 	var tower_rng := RandomNumberGenerator.new()
@@ -1127,3 +1149,13 @@ func add_f1_marshal_post(st: SurfaceTool, at: Vector3, accent: Color) -> void:
 	var b := Basis(Vector3.UP, rng.randf() * TAU)
 	add_box(st, Transform3D(b, at + Vector3(0, 1.05, 0)), Vector3(1.8, 2.1, 1.5), Color(0.90, 0.91, 0.93))
 	add_box(st, Transform3D(b, at + Vector3(0, 2.22, 0)), Vector3(2.2, 0.22, 1.9), accent)
+
+func _add_accent_light(pos: Vector3, col: Color, energy: float, range_m: float) -> void:
+	var light := OmniLight3D.new()
+	light.position = pos
+	light.light_color = col
+	light.light_energy = energy
+	light.omni_range = range_m
+	light.omni_attenuation = 1.45
+	light.shadow_enabled = false
+	add_child(light)
