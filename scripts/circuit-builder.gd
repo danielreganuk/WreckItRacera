@@ -177,7 +177,7 @@ var ai_pit_line := PackedVector3Array()
 var crews: Array = []                 # per box, the crew members (Node3D)
 var pad_material: ShaderMaterial
 var _pad_scroll: float = 0.0
-var water_material: StandardMaterial3D
+var water_material: ShaderMaterial
 var on_pad: Dictionary = {}
 var off_track: Dictionary = {}
 var stuck_for: Dictionary = {}    # Vehicle -> seconds an AI car has sat pinned
@@ -693,7 +693,8 @@ func build_road() -> void:
 		prev = cur
 		prev_off = cur_off
 	st.generate_normals()
-	add_mesh("Road", st, road_material())
+	var road_mesh := add_mesh("Road", st, road_material())
+	road_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 # Elevated bridge architecture: solid girder underside, side parapet walls with accent stripes,
 # smart underpass-safe support piers, and themed overhead arches/gantries
@@ -794,7 +795,8 @@ func build_bridges() -> void:
 	add_mesh("Bridges", st, flat_material())
 	if has_glow:
 		glow_st.generate_normals()
-		add_mesh("BridgeGlow", glow_st, TrackMaterials.glow_material())
+		var br_glow := add_mesh("BridgeGlow", glow_st, TrackMaterials.glow_material())
+		br_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func add_bridge_strip(st: SurfaceTool, i0: int, i1: int, edges0: Vector2, edges1: Vector2,
 		bottom: float, top: float, colour: Color, caps: Vector2i) -> void:
@@ -841,6 +843,7 @@ func flat_material() -> Material:
 	return TrackMaterials.structure_material(theme_id, _theme_accent())
 
 func add_mesh(mesh_name: String, st: SurfaceTool, material: Material) -> MeshInstance3D:
+	st.index()
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = mesh_name
 	mesh_instance.mesh = st.commit()
@@ -883,7 +886,8 @@ func build_ground() -> void:
 				st.set_uv(Vector2(quad[idx][0].x, quad[idx][0].z) * 0.09)
 				st.set_normal(Vector3.UP)
 				st.add_vertex(quad[idx][0])
-	add_mesh("Ground", st, ground_material())
+	var ground_mesh := add_mesh("Ground", st, ground_material())
+	ground_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 # Jumps, bumps and bridges need real collision; everywhere else the flat floor carries the cars
 
@@ -945,6 +949,7 @@ func build_barriers() -> void:
 	var body := StaticBody3D.new()
 	body.name = "Barriers"
 	add_child(body)
+	var col_faces := PackedVector3Array()
 	for side in [-1.0, 1.0]:
 		var posts: Array = []   # [position, index]
 		var s: float = 0.0
@@ -956,7 +961,7 @@ func build_barriers() -> void:
 			s += 2.4
 		posts.append(posts[0])
 		for k in range(1, posts.size()):
-			add_barrier(st, body, posts[k - 1][0], posts[k][0], posts[k][1], k)
+			add_barrier(st, col_faces, posts[k - 1][0], posts[k][0], posts[k][1], k)
 	if has_pit_lane():
 		var prev = null
 		var s: int = 0
@@ -965,13 +970,40 @@ func build_barriers() -> void:
 			if pit_wall_at(i):
 				var p: Vector3 = path[i] + rights[i] * pit_side * (base_w[i] + PIT_WALL_GAP * 0.5)
 				if prev != null:
-					add_pit_wall(st, body, prev, p)
+					add_pit_wall(st, col_faces, prev, p)
 				prev = p
 			s += 2
+	if not col_faces.is_empty():
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(col_faces)
+		shape.backface_collision = true
+		var collider := CollisionShape3D.new()
+		collider.name = "BarrierCollision"
+		collider.shape = shape
+		body.add_child(collider)
 	st.generate_normals()
 	add_mesh("BarrierMesh", st, flat_material())
 
-func add_barrier(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3, i: int, k: int) -> void:
+func _append_box_faces(faces: PackedVector3Array, xform: Transform3D, size: Vector3) -> void:
+	var h: Vector3 = size * 0.5
+	var c0: Vector3 = xform * Vector3(-h.x, -h.y, -h.z)
+	var c1: Vector3 = xform * Vector3(h.x, -h.y, -h.z)
+	var c2: Vector3 = xform * Vector3(h.x, h.y, -h.z)
+	var c3: Vector3 = xform * Vector3(-h.x, h.y, -h.z)
+	var c4: Vector3 = xform * Vector3(-h.x, -h.y, h.z)
+	var c5: Vector3 = xform * Vector3(h.x, -h.y, h.z)
+	var c6: Vector3 = xform * Vector3(h.x, h.y, h.z)
+	var c7: Vector3 = xform * Vector3(-h.x, h.y, h.z)
+	# 4 vertical faces + top cap (all faces a car can collide against)
+	faces.append_array([
+		c0, c2, c3, c0, c1, c2,
+		c4, c6, c5, c4, c7, c6,
+		c0, c7, c4, c0, c3, c7,
+		c1, c6, c2, c1, c5, c6,
+		c3, c6, c7, c3, c2, c6,
+	])
+
+func add_barrier(st: SurfaceTool, col_faces: PackedVector3Array, a: Vector3, b: Vector3, i: int, k: int) -> void:
 	var span: Vector3 = b - a
 	var flat_span := Vector3(span.x, 0, span.z)
 	if flat_span.length() < 0.05:
@@ -1028,21 +1060,12 @@ func add_barrier(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3, i:
 					add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 0.5, 0)), Vector3(0.16, 1.1, 0.16), WOOD_DARK)
 					for rail_y in [0.42, 0.82]:
 						add_box(st, Transform3D(tilted, mid + Vector3(0, VISUAL_Y + rail_y, 0)), Vector3(0.07, 0.12, span.length() + 0.1), WOOD_LIGHT)
-	var shape := BoxShape3D.new()
 	if on_bridge:
-		shape.size = Vector3(0.4, 2.4, span.length() + 0.35)
-		var collider := CollisionShape3D.new()
-		collider.shape = shape
-		collider.transform = Transform3D(tilted, mid + Vector3(0, 1.2, 0))
-		body.add_child(collider)
+		_append_box_faces(col_faces, Transform3D(tilted, mid + Vector3(0, 1.2, 0)), Vector3(0.4, 2.4, span.length() + 0.35))
 	else:
-		shape.size = Vector3(0.3, 2.6, flat_span.length() + 0.3)
-		var collider := CollisionShape3D.new()
-		collider.shape = shape
-		collider.transform = Transform3D(basis, mid + Vector3(0, 1.0, 0))
-		body.add_child(collider)
+		_append_box_faces(col_faces, Transform3D(basis, mid + Vector3(0, 1.0, 0)), Vector3(0.3, 2.6, flat_span.length() + 0.3))
 
-func add_pit_wall(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3) -> void:
+func add_pit_wall(st: SurfaceTool, col_faces: PackedVector3Array, a: Vector3, b: Vector3) -> void:
 	var span: Vector3 = b - a
 	var basis := Basis.looking_at(span.normalized(), Vector3.UP)
 	var mid: Vector3 = (a + b) * 0.5
@@ -1051,12 +1074,7 @@ func add_pit_wall(st: SurfaceTool, body: StaticBody3D, a: Vector3, b: Vector3) -
 	# Catch fence on top
 	add_box(st, Transform3D(Basis(), b + Vector3(0, VISUAL_Y + 1.8, 0)), Vector3(0.06, 1.7, 0.06), Color(0.3, 0.32, 0.36))
 	add_box(st, Transform3D(basis, mid + Vector3(0, VISUAL_Y + 2.62, 0)), Vector3(0.05, 0.05, span.length()), Color(0.3, 0.32, 0.36))
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.6, 2.6, span.length() + 0.3)
-	var collider := CollisionShape3D.new()
-	collider.shape = shape
-	collider.transform = Transform3D(basis, mid + Vector3(0, 1.0, 0))
-	body.add_child(collider)
+	_append_box_faces(col_faces, Transform3D(basis, mid + Vector3(0, 1.0, 0)), Vector3(0.6, 2.6, span.length() + 0.3))
 
 # Boost pads: glowing chevrons that scroll forwards. Water: a shiny rippling sheet across the road.
 
@@ -1089,22 +1107,7 @@ func build_pads_and_water() -> void:
 		var pads_mesh := add_mesh("BoostPads", st, pad_material)
 		pads_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	water_material = StandardMaterial3D.new()
-	water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_material.albedo_color = water_color
-	water_material.roughness = 0.05
-	water_material.metallic_specular = 0.9
-	var ripples := NoiseTexture2D.new()
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.05
-	ripples.noise = noise
-	ripples.seamless = true
-	ripples.as_normal_map = true
-	ripples.bump_strength = 6.0
-	water_material.normal_enabled = true
-	water_material.normal_texture = ripples
-	water_material.uv1_scale = Vector3(0.12, 0.12, 0.12)
-	water_material.uv1_triplanar = true
+	water_material = TrackMaterials.water_material(water_color)
 	var wst := SurfaceTool.new()
 	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var ford_entries: Array = []
@@ -1150,8 +1153,6 @@ func _process(delta: float) -> void:
 	if pad_material != null:
 		_pad_scroll = fposmod(_pad_scroll - delta * 1.6, 1.0)
 		pad_material.set_shader_parameter("uv_offset", Vector2(0.0, _pad_scroll))
-	if water_material != null:
-		water_material.uv1_offset += Vector3(delta * 0.03, 0.0, delta * 0.02)
 	update_tumbleweeds(delta)
 
 # Boost pads, and cars thrown out of the barriers (by a bomb, say): put back on the track
